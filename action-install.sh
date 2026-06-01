@@ -40,8 +40,7 @@ make copy-rime-binaries copy-opencc-data
 
 echo "SQUIRREL_BUNDLED_RECIPES=${SQUIRREL_BUNDLED_RECIPES}"
 
-(cd ../squirrel && git submodule update --init plum)
-ln -sf ../squirrel/plum plum
+git submodule update --init plum
 # install Rime recipes
 rime_dir=plum/output bash plum/rime-install ${SQUIRREL_BUNDLED_RECIPES}
 make copy-plum-data
