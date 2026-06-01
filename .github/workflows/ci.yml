@@ -20,6 +20,8 @@ concurrency:
 jobs:
   build:
     runs-on: macos-latest
+    env:
+      QIWO_CI_TOKEN: ${{ secrets.QIWO_CI_TOKEN }}
     defaults:
       run:
         working-directory: qiwo-squirrel
@@ -31,13 +33,20 @@ jobs:
           submodules: true
           fetch-depth: 0
 
+      - name: Check qiwo-sync-core token
+        run: |
+          if [ -z "$QIWO_CI_TOKEN" ]; then
+            echo "::error::Set QIWO_CI_TOKEN with read access to LeaWron/qiwo-sync-core."
+            exit 1
+          fi
+
       - name: Checkout qiwo-sync-core
         uses: actions/checkout@v4
         with:
           repository: LeaWron/qiwo-sync-core
           ref: main
           path: qiwo-sync-core
-          token: ${{ secrets.QIWO_CI_TOKEN || github.token }}
+          token: ${{ secrets.QIWO_CI_TOKEN }}
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
