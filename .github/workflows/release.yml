@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - v*
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    env:
+      SQUIRREL_BUNDLED_RECIPES: lotem/rime-octagram-data lotem/rime-octagram-data@hant
+    defaults:
+      run:
+        working-directory: qiwo-squirrel
+    steps:
+      - name: Checkout qiwo-squirrel
+        uses: actions/checkout@v4
+        with:
+          path: qiwo-squirrel
+          submodules: true
+          fetch-depth: 0
+
+      - name: Checkout qiwo-sync-core
+        uses: actions/checkout@v4
+        with:
+          repository: LeaWron/qiwo-sync-core
+          ref: main
+          path: qiwo-sync-core
+          token: ${{ secrets.QIWO_CI_TOKEN || github.token }}
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build sync tool
+        run: |
+          dotnet publish ../qiwo-sync-core/src/qiwo-rime-sync/qiwo-rime-sync.csproj \
+            --configuration Release \
+            --runtime osx-arm64 \
+            --self-contained true \
+            -p:PublishSingleFile=true \
+            -p:PublishTrimmed=true \
+            -o ../qiwo-sync-core/publish/osx-arm64
+          dotnet publish ../qiwo-sync-core/src/qiwo-rime-sync/qiwo-rime-sync.csproj \
+            --configuration Release \
+            --runtime osx-x64 \
+            --self-contained true \
+            -p:PublishSingleFile=true \
+            -p:PublishTrimmed=true \
+            -o ../qiwo-sync-core/publish/osx-x64
+          mkdir -p qiwo-sync
+          lipo -create \
+            ../qiwo-sync-core/publish/osx-arm64/qiwo-rime-sync \
+            ../qiwo-sync-core/publish/osx-x64/qiwo-rime-sync \
+            -output qiwo-sync/qiwo-rime-sync
+
+      - name: Install SwiftLint
+        run: brew install swiftlint
+
+      - name: Lint
+        run: swiftlint
+
+      - name: Build archive
+        env:
+          ARCHS: arm64 x86_64
+        run: ./action-build.sh archive
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: qiwo-squirrel-release-${{ github.sha }}
+          path: qiwo-squirrel/package/*.pkg
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create draft release
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: qiwo-squirrel/package/*.pkg

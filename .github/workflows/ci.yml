@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - dev/**
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: qiwo-squirrel
+    steps:
+      - name: Checkout qiwo-squirrel
+        uses: actions/checkout@v4
+        with:
+          path: qiwo-squirrel
+          submodules: true
+          fetch-depth: 0
+
+      - name: Checkout qiwo-sync-core
+        uses: actions/checkout@v4
+        with:
+          repository: LeaWron/qiwo-sync-core
+          ref: main
+          path: qiwo-sync-core
+          token: ${{ secrets.QIWO_CI_TOKEN || github.token }}
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build sync tool
+        run: |
+          dotnet publish ../qiwo-sync-core/src/qiwo-rime-sync/qiwo-rime-sync.csproj \
+            --configuration Release \
+            --runtime osx-arm64 \
+            --self-contained true \
+            -p:PublishSingleFile=true \
+            -p:PublishTrimmed=true \
+            -o ../qiwo-sync-core/publish/osx-arm64
+          dotnet publish ../qiwo-sync-core/src/qiwo-rime-sync/qiwo-rime-sync.csproj \
+            --configuration Release \
+            --runtime osx-x64 \
+            --self-contained true \
+            -p:PublishSingleFile=true \
+            -p:PublishTrimmed=true \
+            -o ../qiwo-sync-core/publish/osx-x64
+          mkdir -p qiwo-sync
+          lipo -create \
+            ../qiwo-sync-core/publish/osx-arm64/qiwo-rime-sync \
+            ../qiwo-sync-core/publish/osx-x64/qiwo-rime-sync \
+            -output qiwo-sync/qiwo-rime-sync
+
+      - name: Install SwiftLint
+        run: brew install swiftlint
+
+      - name: Lint
+        run: swiftlint
+
+      - name: Configure build metadata
+        run: echo "git_ref_name=$(git describe --always)" >> "$GITHUB_ENV"
+
+      - name: Build package
+        run: ./action-build.sh package
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: qiwo-squirrel-${{ env.git_ref_name }}
+          path: qiwo-squirrel/package/*.pkg
+          if-no-files-found: error
+          retention-days: 30
