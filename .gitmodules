@@ -13,7 +13,7 @@
 	branch = master
 [submodule "qiwo-sync-core"]
 	path = qiwo-sync-core
-	url = https://github.com/onl-star/qiwo-sync-core.git
+	url = https://github.com/LeaWron/qiwo-sync-core.git
 	branch = main
 [submodule "rime-frost"]
 	path = rime-frost
