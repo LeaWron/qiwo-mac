@@ -41,6 +41,19 @@ jobs:
       - name: Lint
         run: swiftlint
 
+      # tests/ 下是 grep 源码式的断言（跨端行为一致性、默认值、打包路径），
+      # 此前 CI 从来没跑过它们——于是 test_input_format_source.sh 里一条锁死
+      # 「自动空格默认开启」的过时断言活了很久，改名/改默认值时也不会变红。
+      # 纯 bash + python3，不依赖构建产物，放在编译前先跑，失败得快。
+      - name: Test
+        run: |
+          status=0
+          for t in tests/*.sh; do
+            echo "==> $t"
+            bash "$t" || status=1
+          done
+          exit $status
+
       - name: Configure build environment
         run: |
           echo git_ref_name="$(git describe --always)" >> $GITHUB_ENV
