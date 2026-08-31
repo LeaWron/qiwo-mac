@@ -104,9 +104,9 @@
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://rime.github.io/release/qiwo/appcast.xml</string>
+	<string>https://raw.githubusercontent.com/LeaWron/qiwo-releases/main/appcast/mac.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>ukvWq2dKOWn3B9AsdsQIwOptiDdDKdUjAVNgFxSvB2o=</string>
+	<string>6QOommHPUZRmcVKV9WbUWMR+aMWJk194d3g1mulkG1Y=</string>
 	<key>TICapsLockLanguageSwitchCapable</key>
 	<true/>
 	<key>SUEnableInstallerLauncherService</key>
