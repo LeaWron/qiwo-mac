@@ -2,7 +2,7 @@ name: release ci
 on:
   push:
     tags:
-      - '*'
+      - 'mac-v*'
     branches:
       - main
   workflow_dispatch:
@@ -49,9 +49,27 @@ jobs:
           ARCHS: 'arm64 x86_64'
         run: ./action-build.sh release
 
+      - name: Resolve version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/mac-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#mac-v}"
+            # 发布纪律：tag 版本必须与 app 的 CFBundleVersion 一致，
+            # 否则 Sparkle 的 sparkle:version 对不上会导致更新判断错乱
+            BUNDLE_VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" \
+              build/Build/Products/Release/Qiwo.app/Contents/Info.plist)
+            if [[ "${VERSION}" != "${BUNDLE_VERSION}" ]]; then
+              echo "tag mac-v${VERSION} 与 CFBundleVersion ${BUNDLE_VERSION} 不一致；先改 pbxproj 的 CURRENT_PROJECT_VERSION 再打 tag" >&2
+              exit 1
+            fi
+          else
+            VERSION=$(git describe --always)
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Package installer script
         run: |
-          VERSION=$(git describe --always)
+          VERSION='${{ steps.version.outputs.version }}'
           PACKAGE_DIR="package/Qiwo-macOS-${VERSION}"
           ARCHIVE="package/Qiwo-macOS-${VERSION}.tar.gz"
           test -x build/Build/Products/Release/Qiwo.app/Contents/MacOS/qiwo-sync/qiwo-rime-sync
@@ -62,6 +80,9 @@ jobs:
           cp scripts/postinstall "${PACKAGE_DIR}/postinstall"
           chmod +x "${PACKAGE_DIR}/install.sh" "${PACKAGE_DIR}/postinstall"
           tar -czf "${ARCHIVE}" -C package "Qiwo-macOS-${VERSION}"
+          # Sparkle 自动更新包：归档根目录必须直接是 Qiwo.app
+          tar -czf "package/Qiwo-${VERSION}-update.tar.gz" \
+            -C build/Build/Products/Release Qiwo.app
 
       - name: Install periphery
         run: brew install peripheryapp/periphery/periphery
@@ -75,16 +96,76 @@ jobs:
           echo 'changelog<<EOF' >> $GITHUB_OUTPUT
           ./action-changelog.sh >> $GITHUB_OUTPUT
           echo 'EOF' >> $GITHUB_OUTPUT
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/mac-v')
 
-      - name: Create release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v3
-        with:
-          files: "package/Qiwo-macOS-*.tar.gz"
-          body: |
-            ${{ steps.release_log.outputs.changelog }}
-          draft: true
+      - name: Publish to qiwo-releases
+        if: startsWith(github.ref, 'refs/tags/mac-v')
+        env:
+          GH_TOKEN: ${{ secrets.QIWO_RELEASES_TOKEN }}
+          CHANGELOG: ${{ steps.release_log.outputs.changelog }}
+        run: |
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "缺少 QIWO_RELEASES_TOKEN secret（fine-grained PAT，需 qiwo-releases 的 contents:write）" >&2
+            exit 1
+          fi
+          VERSION='${{ steps.version.outputs.version }}'
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo LeaWron/qiwo-releases \
+            --title "齐我输入法 macOS ${VERSION}" \
+            --notes "${CHANGELOG}" \
+            "package/Qiwo-macOS-${VERSION}.tar.gz" \
+            "package/Qiwo-${VERSION}-update.tar.gz"
+
+      - name: Update appcast
+        if: startsWith(github.ref, 'refs/tags/mac-v')
+        env:
+          GH_TOKEN: ${{ secrets.QIWO_RELEASES_TOKEN }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          if [[ -z "${SPARKLE_ED_PRIVATE_KEY}" ]]; then
+            echo "缺少 SPARKLE_ED_PRIVATE_KEY secret（base64 的 Ed25519 seed，与 Info.plist 的 SUPublicEDKey 配对）" >&2
+            exit 1
+          fi
+          VERSION='${{ steps.version.outputs.version }}'
+          UPDATE="package/Qiwo-${VERSION}-update.tar.gz"
+
+          # 官方 sign_update 对更新包做 EdDSA 签名（输出 sparkle:edSignature="…" length="…"）
+          SPARKLE_VER=2.6.4
+          curl -fsSL -o /tmp/sparkle.tar.xz \
+            "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VER}/Sparkle-${SPARKLE_VER}.tar.xz"
+          mkdir -p /tmp/sparkle && tar -xJf /tmp/sparkle.tar.xz -C /tmp/sparkle
+          KEYFILE=$(mktemp)
+          printf '%s' "${SPARKLE_ED_PRIVATE_KEY}" > "${KEYFILE}"
+          SIGNATURE=$(/tmp/sparkle/bin/sign_update -f "${KEYFILE}" "${UPDATE}")
+          rm -f "${KEYFILE}"
+          echo "signature attrs: ${SIGNATURE}"
+
+          git clone --depth 1 \
+            "https://x-access-token:${GH_TOKEN}@github.com/LeaWron/qiwo-releases.git" /tmp/qiwo-releases
+          mkdir -p /tmp/qiwo-releases/appcast
+          PUBDATE=$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')
+          cat > /tmp/qiwo-releases/appcast/mac.xml <<APPCAST
+          <?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>齐我输入法 macOS 更新</title>
+              <link>https://raw.githubusercontent.com/LeaWron/qiwo-releases/main/appcast/mac.xml</link>
+              <item>
+                <title>齐我输入法 ${VERSION}</title>
+                <pubDate>${PUBDATE}</pubDate>
+                <sparkle:version>${VERSION}</sparkle:version>
+                <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+                <enclosure url="https://github.com/LeaWron/qiwo-releases/releases/download/${GITHUB_REF_NAME}/Qiwo-${VERSION}-update.tar.gz" ${SIGNATURE} type="application/octet-stream"/>
+              </item>
+            </channel>
+          </rss>
+          APPCAST
+          cd /tmp/qiwo-releases
+          git config user.name "qiwo-ci"
+          git config user.email "ci@qiwo.im"
+          git add appcast/mac.xml
+          git commit -m "appcast: macOS ${VERSION}"
+          git push
 
       - name: Update nightly tag
         if: ${{ github.ref == 'refs/heads/main' }}
