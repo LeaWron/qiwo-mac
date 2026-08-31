@@ -1,10 +1,14 @@
 name: release ci
+# 只在正式发布的 tag 上跑。原先还挂着 branches: [main]，是为了那两个
+# nightly 步骤（强推 latest tag + 建一个公开的 Nightly Build 预发布，
+# 附带 Qiwo-macOS-*.tar.gz）——现在不发 nightly 了，留着只会让每次推 main
+# 都白编一次 macOS（私有仓按 10 倍计费）。
+#
+# main 的常规验证交给 commit-ci.yml。
 on:
   push:
     tags:
       - 'mac-v*'
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -175,19 +179,3 @@ jobs:
           git add appcast/mac.xml
           git commit -m "appcast: macOS ${VERSION}"
           git push
-
-      - name: Update nightly tag
-        if: ${{ github.ref == 'refs/heads/main' }}
-        run: |
-          git tag -f latest
-          git push -f origin latest
-
-      - name: Create nightly release
-        if: ${{ github.ref == 'refs/heads/main' }}
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: latest
-          prerelease: true
-          name: "Nightly Build"
-          files: |
-            package/Qiwo-macOS-*.tar.gz

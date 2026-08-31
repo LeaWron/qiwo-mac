@@ -1,8 +1,8 @@
 name: commit ci
+# 原本 branches-ignore: [main]，因为 main 由 release-ci 负责。现在 release-ci
+# 只认 mac-v* tag，所以 main 的常规验证归到这里，否则往 main 推就没有 CI 了。
 on:
   push:
-    branches-ignore:
-      - main
 jobs:
   build:
     runs-on: macos-latest
