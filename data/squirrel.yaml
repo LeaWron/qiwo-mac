@@ -13,7 +13,11 @@ keyboard_layout: last
 chord_duration: 0.1  # seconds
 
 input:
-  auto_commit_spacing: true
+  # Opt-in, and remembered per device: the switcher (F4) writes the choice to
+  # user.yaml's var/option/, which takes precedence over this key. Must stay
+  # false — it is what a machine with no saved choice starts from, and a true
+  # here silently overrides QiwoConfig's own `?? false` default.
+  auto_commit_spacing: false
 
 # options: always | never | appropriate
 show_notifications_when: appropriate

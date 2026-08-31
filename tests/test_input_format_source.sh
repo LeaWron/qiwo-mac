@@ -20,6 +20,12 @@ assert_grep() {
   grep -Eq -- "$pattern" "$path" || fail "missing pattern in $path: $pattern"
 }
 
+assert_not_grep() {
+  local pattern="$1"
+  local path="$2"
+  ! grep -Eq -- "$pattern" "$path" || fail "unexpected pattern in $path: $pattern"
+}
+
 assert_contains() {
   local text="$1"
   local path="$2"
@@ -57,11 +63,17 @@ assert_grep "auto_spacing_enabled[[:space:]]*=[[:space:]]*enabled" "$wrapper"
 assert_grep "#import[[:space:]]+<qiwo_input_format\\.h>" "$bridging_header"
 
 assert_grep "^input:" "$config"
-assert_grep "^[[:space:]]+auto_commit_spacing:[[:space:]]*true([[:space:]]*(#.*)?)?$" "$config"
+# 必须是 false：这是「没有保存过选择」的机器的起点。曾经是 true，静默盖过
+# QiwoConfig 自己的 ?? false，让 macOS 上默认开启、而 Windows 上默认关闭。
+assert_grep "^[[:space:]]+auto_commit_spacing:[[:space:]]*false([[:space:]]*(#.*)?)?$" "$config"
+assert_not_grep "^[[:space:]]+auto_commit_spacing:[[:space:]]*true([[:space:]]*(#.*)?)?$" "$config"
 
-commit_body="$(awk '/func commit\(string: String\)/,/func show\(preedit:/' "$controller")"
+commit_body="$(awk '/func commit\(string: String\)/{f=1} f{print} f&&/^  \}$/{exit}' "$controller")"
 [[ "$commit_body" == *"QiwoInputFormatter"* ]] || fail "commit(string:) does not call QiwoInputFormatter"
-[[ "$commit_body" == *'getBool("input/auto_commit_spacing") ?? true'* ]] || fail "commit(string:) does not default input/auto_commit_spacing to true"
+[[ "$commit_body" == *"fallbackAutoCommitSpacingEnabled()"* ]] ||
+  fail "commit(string:) does not fall back through fallbackAutoCommitSpacingEnabled()"
+[[ "$commit_body" != *"?? true"* ]] ||
+  fail "commit(string:) defaults auto spacing to on; it is opt-in"
 [[ "$commit_body" == *"beforeCursor: surroundingText?.beforeCursor"* ]] || fail "commit(string:) does not pass before-cursor context"
 [[ "$commit_body" == *"afterCursor: surroundingText?.afterCursor"* ]] || fail "commit(string:) does not pass after-cursor context"
 [[ "$commit_body" == *"insertText(formattedString"* ]] || fail "commit(string:) does not insert formattedString"

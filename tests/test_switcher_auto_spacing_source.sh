@@ -51,6 +51,17 @@ assert_grep "var/option/auto_commit_spacing" "$config"
 assert_grep "getBool\\(\"input/auto_commit_spacing\"\\)[[:space:]]*\\?\\?[[:space:]]*false" "$config"
 assert_not_grep "getBool\\(\"input/auto_commit_spacing\"\\)[[:space:]]*\\?\\?[[:space:]]*true" "$config"
 
+# 同一个默认值在 controller 里还有第二处兜底。它曾经写成
+#   config?.autoCommitSpacingEnabled() ?? (config?.getBool(...) ?? true)
+# ——两个分支都在 config 为 nil 时触发，于是 Rime 尚未就绪时默认是「开」。
+# 这一处以前只被 commit_body 那个过宽的 awk 范围顺带扫到，收窄后就没人管了。
+fallback_body="$(awk '/func fallbackAutoCommitSpacingEnabled\(\)/{f=1} f{print} f&&/^  \}$/{exit}' "$controller")"
+[[ -n "$fallback_body" ]] || fail "fallbackAutoCommitSpacingEnabled() not found in $controller"
+[[ "$fallback_body" == *"autoCommitSpacingEnabled()"* ]] ||
+  fail "fallbackAutoCommitSpacingEnabled() does not delegate to QiwoConfig"
+[[ "$fallback_body" != *"?? true"* ]] ||
+  fail "fallbackAutoCommitSpacingEnabled() defaults auto spacing to on; it is opt-in"
+
 create_session_body="$(awk '/func createSession\(\)/,/func updateAppOptions\(\)/' "$controller")"
 [[ "$create_session_body" == *'rimeAPI.set_option(session, "auto_commit_spacing"'* ]] ||
   fail "createSession() does not seed the Rime auto_commit_spacing option"

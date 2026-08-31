@@ -708,8 +708,12 @@ private extension QiwoInputController {
   }
 
   private func fallbackAutoCommitSpacingEnabled() -> Bool {
-    return NSApp.qiwoAppDelegate.config?.autoCommitSpacingEnabled() ??
-      (NSApp.qiwoAppDelegate.config?.getBool("input/auto_commit_spacing") ?? true)
+    // autoCommitSpacingEnabled() already walks the whole chain: the remembered
+    // var/option/ choice, then input/auto_commit_spacing, then off. The second
+    // lookup this used to fall back to was both redundant and signed the wrong
+    // way — a nil config (Rime not up yet) means "no saved choice", which must
+    // read as off, not on.
+    return NSApp.qiwoAppDelegate.config?.autoCommitSpacingEnabled() ?? false
   }
 
   func show(preedit: String, selRange: NSRange, caretPos: Int) {
