@@ -158,7 +158,7 @@ stage-shared-data:
 	test -f "$(RIME_FROST_DATA)"
 	test -d "$(SHARED_SUPPORT_DIR)"
 	ditto "data/rime-frost" "$(SHARED_SUPPORT_DIR)"
-	rm -rf "$(SHARED_SUPPORT_DIR)/.git" "$(SHARED_SUPPORT_DIR)/.github" "$(SHARED_SUPPORT_DIR)/README.md"
+	rm -rf "$(SHARED_SUPPORT_DIR)/.git" "$(SHARED_SUPPORT_DIR)/.github" "$(SHARED_SUPPORT_DIR)/tools" "$(SHARED_SUPPORT_DIR)/README.md"
 	# 内置数据是 GPL-3.0：§4 许可证随分发，§5(a) 声明改动。与 build.bat 一致。
 	if [ -f "$(SHARED_SUPPORT_DIR)/LICENSE" ]; then mv "$(SHARED_SUPPORT_DIR)/LICENSE" "$(SHARED_SUPPORT_DIR)/LICENSE.rime-data.txt"; fi
 	# 这几条各自对应一个曾经真实存在的缺口，装不全时立刻失败而不是发出去
