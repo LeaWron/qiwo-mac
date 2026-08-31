@@ -113,11 +113,11 @@ for staged in default.yaml rime_frost.schema.yaml lua/corrector.lua LICENSE.rime
   assert_contains '$(SHARED_SUPPORT_DIR)/'"${staged}" "$makefile"
 done
 
-# 运行时那份拷贝必须彻底消失，而不是留着不调用
 # qiwo-rime-data 里有 tools/（校验脚本）和 .github/，ditto 是整目录拷贝，
 # 不剔除就会把开发工具打进 bundle
 assert_contains '$(SHARED_SUPPORT_DIR)/tools' "$makefile"
 
+# 运行时那份拷贝必须彻底消失，而不是留着不调用
 assert_not_grep "initializeBundledFrostIfNeeded" "$delegate"
 assert_not_grep "copyBundledFrostResources" "$delegate"
 # 这些设置随分发数据提供，不再拼接进用户的 *.custom.yaml。旧做法在文件被手工
