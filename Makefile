@@ -136,6 +136,41 @@ copy-opencc-data:
 
 deps: librime data
 
+# librime 的 shared_data_dir 就是 Qiwo.app/Contents/SharedSupport 本身，它不会
+# 去看 SharedSupport/rime-frost/ 这样的子目录。此前内置数据是以 rime-frost/
+# 子目录整棵塞进 bundle，再由 app 在运行时拷进 ~/Library/Rime——而那份拷贝
+# 是「只拷目标端不存在的文件」，所以新版本里修好的方案、词典、lua 脚本
+# 永远到不了已经跑过一次 app 的用户，且首次运行中断会留下一份残缺且无法自愈
+# 的数据；安装时的 `Qiwo --build` 预编译也因为看不到这些方案而形同虚设。
+#
+# 改成构建期扁平铺进 SharedSupport，与 Windows（output\data）和
+# Linux（/usr/share/qiwo/rime-data）一致：共享层整体由安装覆盖，用户目录只放
+# 个人文件。
+#
+# 必须在 xcodebuild 之后执行：14 个同名文件（default.yaml、essay.txt、
+# symbols.yaml、punctuation.yaml、key_bindings.yaml，以及 bopomofo / cangjie5 /
+# stroke 各方案）以 qiwo-rime-data 为准，与 build.bat 的覆盖顺序一致。
+.PHONY: stage-shared-data
+XCODE_CONFIGURATION ?= Release
+SHARED_SUPPORT_DIR = $(DERIVED_DATA_PATH)/Build/Products/$(XCODE_CONFIGURATION)/Qiwo.app/Contents/SharedSupport
+
+stage-shared-data:
+	test -f "$(RIME_FROST_DATA)"
+	test -d "$(SHARED_SUPPORT_DIR)"
+	ditto "data/rime-frost" "$(SHARED_SUPPORT_DIR)"
+	rm -rf "$(SHARED_SUPPORT_DIR)/.git" "$(SHARED_SUPPORT_DIR)/.github" "$(SHARED_SUPPORT_DIR)/README.md"
+	# 内置数据是 GPL-3.0：§4 许可证随分发，§5(a) 声明改动。与 build.bat 一致。
+	if [ -f "$(SHARED_SUPPORT_DIR)/LICENSE" ]; then mv "$(SHARED_SUPPORT_DIR)/LICENSE" "$(SHARED_SUPPORT_DIR)/LICENSE.rime-data.txt"; fi
+	# 这几条各自对应一个曾经真实存在的缺口，装不全时立刻失败而不是发出去
+	test -f "$(SHARED_SUPPORT_DIR)/default.yaml"
+	test -f "$(SHARED_SUPPORT_DIR)/rime_frost.schema.yaml"
+	test -f "$(SHARED_SUPPORT_DIR)/lua/corrector.lua"
+	test -f "$(SHARED_SUPPORT_DIR)/opencc/TSCharacters.ocd2"
+	test -f "$(SHARED_SUPPORT_DIR)/LICENSE.rime-data.txt"
+	test -f "$(SHARED_SUPPORT_DIR)/QIWO-CHANGES.md"
+	test ! -d "$(SHARED_SUPPORT_DIR)/rime-frost"
+	grep -q auto_commit_spacing "$(SHARED_SUPPORT_DIR)/default.yaml"
+
 ifdef ARCHS
 BUILD_SETTINGS += ARCHS="$(ARCHS)"
 BUILD_SETTINGS += ONLY_ACTIVE_ARCH=NO
@@ -153,11 +188,13 @@ release: $(DEPS_CHECK) | setup
 	mkdir -p $(DERIVED_DATA_PATH)
 	bash package/add_data_files
 	xcodebuild -project Qiwo.xcodeproj -configuration Release -scheme Qiwo -derivedDataPath $(DERIVED_DATA_PATH) $(BUILD_SETTINGS) build
+	$(MAKE) stage-shared-data XCODE_CONFIGURATION=Release
 
 debug: $(DEPS_CHECK) | setup
 	mkdir -p $(DERIVED_DATA_PATH)
 	bash package/add_data_files
 	xcodebuild -project Qiwo.xcodeproj -configuration Debug -scheme Qiwo -derivedDataPath $(DERIVED_DATA_PATH)  $(BUILD_SETTINGS) build
+	$(MAKE) stage-shared-data XCODE_CONFIGURATION=Debug
 
 .PHONY: sparkle copy-sparkle-framework
 

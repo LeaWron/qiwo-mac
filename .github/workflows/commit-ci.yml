@@ -73,6 +73,22 @@ jobs:
           PACKAGE_DIR="package/Qiwo-macOS-${VERSION}"
           ARCHIVE="package/Qiwo-macOS-${VERSION}.tar.gz"
           test -x build/Build/Products/Release/Qiwo.app/Contents/MacOS/qiwo-sync/qiwo-rime-sync
+
+          # 共享 Rime 数据层。Makefile 的 stage-shared-data 已在构建期验过一遍，
+          # 这里再验成品 bundle——发出去的是这个 tar.gz，不是 build 目录。
+          SS=build/Build/Products/Release/Qiwo.app/Contents/SharedSupport
+          test -f "$SS/default.yaml"
+          test -f "$SS/rime_frost.schema.yaml"
+          test -f "$SS/lua/corrector.lua"
+          test -f "$SS/opencc/TSCharacters.ocd2"
+          test -f "$SS/cn_dicts/base.dict.yaml"
+          # GPL-3 §4/§5(a)：许可证与改动声明必须随数据分发
+          test -f "$SS/LICENSE.rime-data.txt"
+          test -f "$SS/QIWO-CHANGES.md"
+          # 数据必须是扁平的：librime 的 shared_data_dir 就是 SharedSupport 本身
+          test ! -d "$SS/rime-frost"
+          # switcher/save_options 是「记忆自动空格状态」的唯一机制
+          grep -q 'auto_commit_spacing' "$SS/default.yaml"
           rm -rf "${PACKAGE_DIR}" "${ARCHIVE}"
           mkdir -p "${PACKAGE_DIR}"
           ditto build/Build/Products/Release/Qiwo.app "${PACKAGE_DIR}/Qiwo.app"

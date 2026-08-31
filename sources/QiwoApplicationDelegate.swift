@@ -259,7 +259,12 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
   func setupRime() {
     createDirIfNotExist(path: QiwoApp.userDir)
     createDirIfNotExist(path: QiwoApp.logDir)
-    initializeBundledFrostIfNeeded()
+    // 此前这里会把 SharedSupport/rime-frost/ 整棵树拷进 ~/Library/Rime，
+    // 且只拷目标端不存在的文件——于是新版本修好的方案、词典、lua 脚本永远
+    // 到不了已经跑过一次 app 的用户，首次运行中断还会留下残缺且无法自愈的
+    // 数据。现在内置数据由 Makefile 的 stage-shared-data 扁平铺进
+    // SharedSupport（即 shared_data_dir 本身），共享层整体随安装覆盖，
+    // 用户目录只放个人文件，与 Windows / Linux 一致。
     // swiftlint:disable identifier_name
     let notification_handler: @convention(c) (UnsafeMutableRawPointer?, RimeSessionId, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void = notificationHandler
     let context_object = Unmanaged.passUnretained(self).toOpaque()
@@ -275,29 +280,6 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     qiwoTraits.setCString(Bundle.main.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as! String, to: \.distribution_version)
     qiwoTraits.setCString("rime.qiwo", to: \.app_name)
     rimeAPI.setup(&qiwoTraits)
-  }
-
-  func initializeBundledFrostIfNeeded() {
-    guard let sharedSupportPath = Bundle.main.sharedSupportPath else {
-      return
-    }
-
-    let fileManager = FileManager.default
-    let bundledFrostDir = URL(fileURLWithPath: sharedSupportPath, isDirectory: true)
-      .appendingPathComponent("rime-frost", isDirectory: true)
-    let bundledSchema = bundledFrostDir.appendingPathComponent("rime_frost.schema.yaml")
-    guard fileManager.fileExists(atPath: bundledSchema.path()) else {
-      return
-    }
-
-    // The schema list, the F4 switcher hotkey and the auto_commit_spacing switch
-    // arrive with the bundled data now, so nothing is written into the user's
-    // *.custom.yaml files here any more. See the note further down for what the
-    // removed splicing did to hand-edited configs.
-    let userSchema = QiwoApp.userDir.appendingPathComponent("rime_frost.schema.yaml")
-    if !fileManager.fileExists(atPath: userSchema.path()) {
-      copyBundledFrostResources(from: bundledFrostDir, to: QiwoApp.userDir)
-    }
   }
 
   func startRime(fullCheck: Bool) {
@@ -478,49 +460,6 @@ private extension QiwoApplicationDelegate {
         try fileManager.createDirectory(at: path, withIntermediateDirectories: true)
       } catch {
         print("Error creating user data directory: \(path.path())")
-      }
-    }
-  }
-
-  private func copyBundledFrostResources(from bundledFrostDir: URL, to userDir: URL) {
-    let fileManager = FileManager.default
-    let basePath = bundledFrostDir.path().hasSuffix("/") ?
-      bundledFrostDir.path() :
-      bundledFrostDir.path() + "/"
-
-    guard let enumerator = fileManager.enumerator(
-      at: bundledFrostDir,
-      includingPropertiesForKeys: [.isDirectoryKey],
-      options: [.skipsHiddenFiles]
-    ) else {
-      return
-    }
-
-    for case let source as URL in enumerator {
-      let sourcePath = source.path()
-      guard sourcePath.hasPrefix(basePath) else {
-        continue
-      }
-
-      let relativePath = String(sourcePath.dropFirst(basePath.count))
-      if relativePath == ".git" || relativePath.hasPrefix(".git/") {
-        continue
-      }
-
-      let target = userDir.appendingPathComponent(relativePath)
-      do {
-        let values = try source.resourceValues(forKeys: [.isDirectoryKey])
-        if values.isDirectory == true {
-          try fileManager.createDirectory(at: target, withIntermediateDirectories: true)
-        } else if !fileManager.fileExists(atPath: target.path()) {
-          try fileManager.createDirectory(
-            at: target.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-          )
-          try fileManager.copyItem(at: source, to: target)
-        }
-      } catch {
-        print("Error copying bundled rime-frost resource \(relativePath): \(error.localizedDescription)")
       }
     }
   }

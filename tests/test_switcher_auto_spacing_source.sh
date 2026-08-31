@@ -26,6 +26,12 @@ assert_not_grep() {
   ! grep -Eq -- "$pattern" "$path" || fail "unexpected pattern in $path: $pattern"
 }
 
+assert_contains() {
+  local text="$1"
+  local path="$2"
+  grep -Fq -- "$text" "$path" || fail "missing text in $path: $text"
+}
+
 config="sources/QiwoConfig.swift"
 controller="sources/QiwoInputController.swift"
 delegate="sources/QiwoApplicationDelegate.swift"
@@ -89,15 +95,27 @@ assert_not_grep "gaboolic/rime-frost" "$makefile"
 assert_grep "copy-rime-frost-data" "$makefile"
 assert_grep "copy-rime-frost-data" "$action_install"
 assert_grep "submodule update --init plum qiwo-rime-data" "$action_install"
-# data/rime-frost 仍是暂存目录名（Xcode folder reference 指向它），只是内容
-# 现在来自 qiwo-rime-data。把数据平铺进 SharedSupport 需要改 pbxproj，留待
-# 能在 macOS 上构建验证时再做。
-assert_grep "rime-frost in Copy Shared Support Files" "$project"
-assert_grep "data/rime-frost" "$project"
-assert_grep "data/rime-frost" "$add_data_files"
-assert_grep "initializeBundledFrostIfNeeded\\(" "$delegate"
-assert_grep "rime_frost\\.schema\\.yaml" "$delegate"
-assert_grep "default\\.custom\\.yaml" "$delegate"
+# 内置数据必须扁平落在 SharedSupport 下——librime 的 shared_data_dir 就是它，
+# 不会去看 SharedSupport/rime-frost/ 这样的子目录。此前是把整棵树以
+# rime-frost/ 子目录塞进 bundle，再由 app 运行时拷进 ~/Library/Rime，而那份
+# 拷贝只拷目标端不存在的文件，新版本修好的方案/词典/lua 永远到不了老用户；
+# 安装时的 `Qiwo --build` 预编译也因为看不到这些方案而形同虚设。
+assert_not_grep "rime-frost in Copy Shared Support Files" "$project"
+assert_not_grep "path = \"data/rime-frost\"" "$project"
+assert_not_grep "add_frost_folder" "$add_data_files"
+
+# 改由 Makefile 在 xcodebuild 之后铺进 SharedSupport，并就地验数据装全了
+assert_grep "^stage-shared-data:" "$makefile"
+assert_grep "stage-shared-data XCODE_CONFIGURATION=Release" "$makefile"
+assert_grep "SHARED_SUPPORT_DIR" "$makefile"
+assert_grep "ditto \"data/rime-frost\" " "$makefile"
+for staged in default.yaml rime_frost.schema.yaml lua/corrector.lua LICENSE.rime-data.txt; do
+  assert_contains '$(SHARED_SUPPORT_DIR)/'"${staged}" "$makefile"
+done
+
+# 运行时那份拷贝必须彻底消失，而不是留着不调用
+assert_not_grep "initializeBundledFrostIfNeeded" "$delegate"
+assert_not_grep "copyBundledFrostResources" "$delegate"
 # 这些设置随分发数据提供，不再拼接进用户的 *.custom.yaml。旧做法在文件被手工
 # 编辑过时会出错：首行写成 `patch: # 我的配置` 就匹配不上锚点，于是追加第二个
 # 顶层 patch: 键，yaml-cpp 只取最后一个，用户原有的 schema_list 被静默丢弃。
