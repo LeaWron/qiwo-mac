@@ -94,14 +94,37 @@ enum QiwoInstallationHelper {
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
   }
 
+  /// Normalises a configured device id into one that is safe everywhere it lands.
+  ///
+  /// The id becomes a directory name under `sync/`, a segment of the WebDAV
+  /// path, and the value of `installation_id` inside a double-quoted YAML
+  /// scalar. The previous rule blacklisted four characters and let a quote
+  /// through, producing `installation_id: "my"device"` — invalid YAML that stops
+  /// Rime deploying, with nothing pointing at the cause.
+  ///
+  /// Mirrors `installation::safe_device_id` in qiwo-sync-core,
+  /// `QiwoSync.safeDeviceId` in qiwo-android and the sanitiser in qiwo-lin's
+  /// `rime_main.c`; pinned by `device_id_cases.jsonl`. Change them together.
   private static func makeSafeId(_ deviceId: String) -> String {
-    let safeId = deviceId
-      .replacingOccurrences(of: " ", with: "-")
-      .replacingOccurrences(of: ":", with: "-")
-      .replacingOccurrences(of: "\\", with: "-")
-      .replacingOccurrences(of: "/", with: "-")
-      .lowercased()
-    return safeId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "unknown" : safeId
+    var out = ""
+    for character in deviceId.lowercased() {
+      let mapped: Character
+      if character.isASCII &&
+          (character.isLetter || character.isNumber ||
+           character == "." || character == "_" || character == "-") {
+        mapped = character
+      } else {
+        mapped = "-"
+      }
+      // Collapse runs of the replacement character.
+      if mapped == "-" && out.last == "-" {
+        continue
+      }
+      out.append(mapped)
+    }
+
+    let trimmed = out.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    return trimmed.isEmpty ? "unknown" : trimmed
   }
 
   private static func syncDirForYaml(rimeUserDir: String) -> String {

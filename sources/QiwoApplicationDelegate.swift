@@ -290,12 +290,14 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
       return
     }
 
+    // The schema list, the F4 switcher hotkey and the auto_commit_spacing switch
+    // arrive with the bundled data now, so nothing is written into the user's
+    // *.custom.yaml files here any more. See the note further down for what the
+    // removed splicing did to hand-edited configs.
     let userSchema = QiwoApp.userDir.appendingPathComponent("rime_frost.schema.yaml")
     if !fileManager.fileExists(atPath: userSchema.path()) {
       copyBundledFrostResources(from: bundledFrostDir, to: QiwoApp.userDir)
     }
-    ensureDefaultFrostCustomYaml()
-    ensureFrostSchemaCustomYamls(from: bundledFrostDir)
   }
 
   func startRime(fullCheck: Bool) {
@@ -523,133 +525,19 @@ private extension QiwoApplicationDelegate {
     }
   }
 
-  private func ensureCustomYaml(
-    file: URL,
-    initialContent: String,
-    patchEntries: [String],
-    requiredNeedles: [String]
-  ) {
-    let fileManager = FileManager.default
-    let existingContent = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-    let hasContent = fileManager.fileExists(atPath: file.path()) &&
-      !existingContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-
-    if !hasContent {
-      do {
-        try initialContent.write(to: file, atomically: true, encoding: .utf8)
-      } catch {
-        print("Error creating \(file.lastPathComponent): \(error.localizedDescription)")
-      }
-      return
-    }
-
-    let missingPatchEntries = zip(requiredNeedles, patchEntries)
-      .compactMap { pair in existingContent.contains(pair.0) ? nil : pair.1 }
-    guard !missingPatchEntries.isEmpty else {
-      return
-    }
-
-    let updatedContent = appendYamlPatchEntries(missingPatchEntries, to: existingContent)
-    do {
-      try updatedContent.write(to: file, atomically: true, encoding: .utf8)
-    } catch {
-      print("Error updating \(file.lastPathComponent): \(error.localizedDescription)")
-    }
-  }
-
-  private func appendYamlPatchEntries(_ entries: [String], to content: String) -> String {
-    var lines = content.components(separatedBy: "\n")
-    if lines.last == "" {
-      lines.removeLast()
-    }
-
-    guard let patchIndex = lines.firstIndex(where: { $0 == "patch:" }) else {
-      var output = content
-      if !output.hasSuffix("\n") {
-        output += "\n"
-      }
-      if !output.isEmpty {
-        output += "\n"
-      }
-      output += "patch:\n"
-      output += entries.joined(separator: "\n")
-      output += "\n"
-      return output
-    }
-
-    let insertionIndex = lines[(patchIndex + 1)...].firstIndex { line in
-      !line.isEmpty &&
-        !line.hasPrefix(" ") &&
-        !line.hasPrefix("\t") &&
-        !line.hasPrefix("#")
-    } ?? lines.endIndex
-
-    lines.insert(contentsOf: entries, at: insertionIndex)
-    return lines.joined(separator: "\n") + "\n"
-  }
-
-  private func ensureDefaultFrostCustomYaml() {
-    let file = QiwoApp.userDir.appendingPathComponent("default.custom.yaml")
-    let initialContent = """
-    patch:
-      schema_list:
-        - schema: rime_frost
-      switcher/hotkeys/@next: F4
-      switcher/save_options/@next: auto_commit_spacing
-    """
-    ensureCustomYaml(
-      file: file,
-      initialContent: initialContent,
-      patchEntries: [
-        "  switcher/hotkeys/@next: F4",
-        "  switcher/save_options/@next: auto_commit_spacing"
-      ],
-      requiredNeedles: [
-        "switcher/hotkeys/@next: F4",
-        "switcher/save_options/@next: auto_commit_spacing"
-      ]
-    )
-  }
-
-  private func ensureFrostSchemaCustomYamls(from bundledFrostDir: URL) {
-    let fileManager = FileManager.default
-    guard let entries = try? fileManager.contentsOfDirectory(
-      at: bundledFrostDir,
-      includingPropertiesForKeys: nil,
-      options: [.skipsHiddenFiles]
-    ) else {
-      return
-    }
-
-    let initialContent = """
-    patch:
-      switches/@next:
-        name: auto_commit_spacing
-        states: [ 关闭中英数字自动空格, 开启中英数字自动空格 ]
-    """
-    let patchEntry = """
-      switches/@next:
-        name: auto_commit_spacing
-        states: [ 关闭中英数字自动空格, 开启中英数字自动空格 ]
-    """
-
-    for entry in entries {
-      let fileName = entry.lastPathComponent
-      guard fileName.hasPrefix("rime_frost"),
-            fileName.hasSuffix(".schema.yaml") else {
-        continue
-      }
-
-      let schemaID = String(fileName.dropLast(".schema.yaml".count))
-      let customFile = QiwoApp.userDir.appendingPathComponent("\(schemaID).custom.yaml")
-      ensureCustomYaml(
-        file: customFile,
-        initialContent: initialContent,
-        patchEntries: [patchEntry],
-        requiredNeedles: ["auto_commit_spacing"]
-      )
-    }
-  }
+  // 删除：ensureCustomYaml / appendYamlPatchEntries /
+  // ensureDefaultFrostCustomYaml / ensureFrostSchemaCustomYamls
+  //
+  // 它们把方案列表、switcher 的 F4 热键与 auto_commit_spacing 开关，用行级
+  // 字符串拼接注入用户的 default.custom.yaml 与 rime_frost*.custom.yaml。
+  // 锚点是 lines.firstIndex(where: { $0 == "patch:" }) 的精确匹配，用户若把
+  // 首行写成 `patch: # 我的配置`（手改 Rime 配置里极常见）就匹配不上，于是
+  // 追加第二个顶层 patch: 键；yaml-cpp 取后者，用户原有的整个 schema_list
+  // 被静默丢弃。
+  //
+  // 这些设置现随 qiwo-rime-data 分发（其 default.yaml 与各方案文件），走 Rime
+  // 正确的分层：分发层给默认值，用户在自己的 *.custom.yaml 里覆盖，我们只读
+  // 不写。
 }
 
 extension NSApplication {

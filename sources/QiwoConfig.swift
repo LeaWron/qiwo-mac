@@ -65,8 +65,12 @@ final class QiwoConfig {
     return baseConfig?.getBool(option)
   }
 
+  /// Auto spacing is opt-in and remembered per device: the switcher writes the
+  /// choice to user.yaml's `var/option/`, which is deliberately outside the
+  /// WebDAV sync set. A machine with no saved choice must therefore start with
+  /// it off, matching the schema switch's own initial state.
   func autoCommitSpacingEnabled() -> Bool {
-    return getUserBool("var/option/auto_commit_spacing") ?? getBool("input/auto_commit_spacing") ?? true
+    return getUserBool("var/option/auto_commit_spacing") ?? getBool("input/auto_commit_spacing") ?? false
   }
 
   func getDouble(_ option: String) -> CGFloat? {

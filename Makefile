@@ -15,7 +15,7 @@ LIBRIME_DEPS_CM = \
 	librime/deps/yaml-cpp/CMakeLists.txt
 PLUM_MF = plum/Makefile
 SPARKLE_XP = Sparkle/Sparkle.xcodeproj
-RIME_FROST_SCHEMA = rime-frost/rime_frost.schema.yaml
+RIME_FROST_SCHEMA = qiwo-rime-data/rime_frost.schema.yaml
 
 setup:
 	@missing_librime_deps=0; \
@@ -29,7 +29,7 @@ setup:
 		fi; \
 		[ ! -f $(LIBRIME_CM) ] && git clone --depth 1 https://github.com/rime/librime.git librime && cd librime && git submodule update --init --recursive --depth 1; \
 		[ ! -f $(PLUM_MF) ]    && git clone --depth 1 https://github.com/rime/plum.git plum; \
-		[ ! -f $(RIME_FROST_SCHEMA) ] && git clone --depth 1 https://github.com/gaboolic/rime-frost.git rime-frost; \
+		[ ! -f $(RIME_FROST_SCHEMA) ] && git clone --depth 1 -b main https://github.com/LeaWron/qiwo-rime-data.git qiwo-rime-data; \
 		[ ! -d $(SPARKLE_XP) ] && git clone --depth 1 https://github.com/sparkle-project/Sparkle.git Sparkle; \
 		if [ -f $(LIBRIME_CM) ]; then \
 			git -C librime submodule update --init --recursive; \
@@ -53,7 +53,7 @@ PLUM_DATA = bin/rime-install \
 	data/plum/default.yaml \
 	data/plum/symbols.yaml \
 	data/plum/essay.txt
-QIWO_FROST_ROOT ?= rime-frost
+QIWO_FROST_ROOT ?= qiwo-rime-data
 RIME_FROST_DATA = data/rime-frost/rime_frost.schema.yaml
 OPENCC_DATA = data/opencc/TSCharacters.ocd2 \
 	data/opencc/TSPhrases.ocd2 \

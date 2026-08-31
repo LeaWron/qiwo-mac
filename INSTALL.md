@@ -63,7 +63,7 @@ export QIWO_DEVICE_ID="mac-main"
 
 切换到齐我输入法后，按 `Ctrl` + `` ` `` 或 `F4` 打开 Rime 方案选单，可以切换 **「中英数字自动空格」**。该开关会立即影响后续上屏文本，并由 Rime 记住状态。
 
-`rime-frost` 保持官方方案资源；齐我启动时会在用户 Rime 目录生成 `default.custom.yaml` 和 `rime_frost*.custom.yaml` 补丁来注入这个开关，实际格式化由 `qiwo-input-format-core` 执行。
+方案与词库来自 `qiwo-rime-data` 子模块，`中英数字自动空格` 开关随这份分发数据一起提供，**齐我不会创建或修改你的 `default.custom.yaml`**——那是你的文件。（早期版本会往其中拼接这些设置，在文件被手工编辑过时会丢掉你原有的 `schema_list`。）该开关**默认关闭**，从方案选单打开后状态会被记住（写入 `user.yaml` 的 `var/option/`），且是**本机设置，不参与 WebDAV 同步**。实际格式化由 `qiwo-input-format-core` 执行。
 
 ### 命令行选项
 

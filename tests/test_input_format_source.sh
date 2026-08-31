@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
 fail() {
@@ -26,15 +26,15 @@ assert_contains() {
   grep -Fq -- "$text" "$path" || fail "missing text in $path: $text"
 }
 
-wrapper="qiwo-squirrel/sources/QiwoInputFormatter.swift"
-bridging_header="qiwo-squirrel/sources/Qiwo-Bridging-Header.h"
-config="qiwo-squirrel/data/squirrel.yaml"
-controller="qiwo-squirrel/sources/QiwoInputController.swift"
-project="qiwo-squirrel/Qiwo.xcodeproj/project.pbxproj"
-gitmodules="qiwo-squirrel/.gitmodules"
-commit_ci="qiwo-squirrel/.github/workflows/commit-ci.yml"
-pull_request_ci="qiwo-squirrel/.github/workflows/pull-request-ci.yml"
-release_ci="qiwo-squirrel/.github/workflows/release-ci.yml"
+wrapper="sources/QiwoInputFormatter.swift"
+bridging_header="sources/Qiwo-Bridging-Header.h"
+config="data/squirrel.yaml"
+controller="sources/QiwoInputController.swift"
+project="Qiwo.xcodeproj/project.pbxproj"
+gitmodules=".gitmodules"
+commit_ci=".github/workflows/commit-ci.yml"
+pull_request_ci=".github/workflows/pull-request-ci.yml"
+release_ci=".github/workflows/release-ci.yml"
 
 assert_file "$wrapper"
 assert_file "$bridging_header"

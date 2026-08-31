@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
 fail() {
@@ -26,14 +26,14 @@ assert_not_grep() {
   ! grep -Eq -- "$pattern" "$path" || fail "unexpected pattern in $path: $pattern"
 }
 
-config="qiwo-squirrel/sources/QiwoConfig.swift"
-controller="qiwo-squirrel/sources/QiwoInputController.swift"
-delegate="qiwo-squirrel/sources/QiwoApplicationDelegate.swift"
-makefile="qiwo-squirrel/Makefile"
-action_install="qiwo-squirrel/action-install.sh"
-project="qiwo-squirrel/Qiwo.xcodeproj/project.pbxproj"
-add_data_files="qiwo-squirrel/package/add_data_files"
-gitmodules="qiwo-squirrel/.gitmodules"
+config="sources/QiwoConfig.swift"
+controller="sources/QiwoInputController.swift"
+delegate="sources/QiwoApplicationDelegate.swift"
+makefile="Makefile"
+action_install="action-install.sh"
+project="Qiwo.xcodeproj/project.pbxproj"
+add_data_files="package/add_data_files"
+gitmodules=".gitmodules"
 
 assert_file "$config"
 assert_file "$controller"
@@ -47,7 +47,9 @@ assert_file "$gitmodules"
 assert_grep "func[[:space:]]+autoCommitSpacingEnabled\\(" "$config"
 assert_grep "user_config_open\\(\"user\"" "$config"
 assert_grep "var/option/auto_commit_spacing" "$config"
-assert_grep "getBool\\(\"input/auto_commit_spacing\"\\)[[:space:]]*\\?\\?[[:space:]]*true" "$config"
+# 自动空格是选择性开启、状态按设备记忆的功能，无保存值的机器必须以关闭起步
+assert_grep "getBool\\(\"input/auto_commit_spacing\"\\)[[:space:]]*\\?\\?[[:space:]]*false" "$config"
+assert_not_grep "getBool\\(\"input/auto_commit_spacing\"\\)[[:space:]]*\\?\\?[[:space:]]*true" "$config"
 
 create_session_body="$(awk '/func createSession\(\)/,/func updateAppOptions\(\)/' "$controller")"
 [[ "$create_session_body" == *'rimeAPI.set_option(session, "auto_commit_spacing"'* ]] ||
@@ -65,33 +67,50 @@ commit_body="$(awk '/func commit\(string: String\)/,/func show\(preedit:/' "$con
 [[ "$commit_body" == *"insertText(formattedString"* ]] ||
   fail "commit(string:) does not insert formattedString"
 
-assert_grep "path[[:space:]]*=[[:space:]]*rime-frost" "$gitmodules"
-assert_grep "gaboolic/rime-frost\\.git" "$gitmodules"
-assert_grep "QIWO_FROST_ROOT[[:space:]]*\\?=[[:space:]]*rime-frost" "$makefile"
+assert_grep "path[[:space:]]*=[[:space:]]*qiwo-rime-data" "$gitmodules"
+assert_grep "LeaWron/qiwo-rime-data" "$gitmodules"
+assert_not_grep "gaboolic/rime-frost" "$gitmodules"
+assert_grep "QIWO_FROST_ROOT[[:space:]]*\?=[[:space:]]*qiwo-rime-data" "$makefile"
 assert_not_grep "qiwo-ibusr/rime-frost" "$makefile"
 assert_grep "git submodule update --init --recursive" "$makefile"
-assert_grep "gaboolic/rime-frost\\.git" "$makefile"
+assert_grep "LeaWron/qiwo-rime-data" "$makefile"
+assert_not_grep "gaboolic/rime-frost" "$makefile"
 assert_grep "copy-rime-frost-data" "$makefile"
 assert_grep "copy-rime-frost-data" "$action_install"
-assert_grep "submodule update --init plum rime-frost" "$action_install"
+assert_grep "submodule update --init plum qiwo-rime-data" "$action_install"
+# data/rime-frost 仍是暂存目录名（Xcode folder reference 指向它），只是内容
+# 现在来自 qiwo-rime-data。把数据平铺进 SharedSupport 需要改 pbxproj，留待
+# 能在 macOS 上构建验证时再做。
 assert_grep "rime-frost in Copy Shared Support Files" "$project"
 assert_grep "data/rime-frost" "$project"
 assert_grep "data/rime-frost" "$add_data_files"
 assert_grep "initializeBundledFrostIfNeeded\\(" "$delegate"
 assert_grep "rime_frost\\.schema\\.yaml" "$delegate"
 assert_grep "default\\.custom\\.yaml" "$delegate"
-assert_grep "schema: rime_frost" "$delegate"
-assert_grep "ensureCustomYaml" "$delegate"
-assert_grep "appendYamlPatchEntries" "$delegate"
-assert_grep "switcher/hotkeys/@next: F4" "$delegate"
-assert_grep "switcher/save_options/@next: auto_commit_spacing" "$delegate"
-assert_grep "fileName\\.hasPrefix\\(\"rime_frost\"\\)" "$delegate"
-assert_grep "schemaID.*custom\\.yaml" "$delegate"
-assert_grep "switches/@next" "$delegate"
-assert_grep "关闭中英数字自动空格" "$delegate"
-assert_grep "开启中英数字自动空格" "$delegate"
-if grep -q "size\\.uint64Value[[:space:]]*>[[:space:]]*0" "$delegate"; then
-  fail "custom.yaml generation still skips non-empty existing files"
-fi
+# 这些设置随分发数据提供，不再拼接进用户的 *.custom.yaml。旧做法在文件被手工
+# 编辑过时会出错：首行写成 `patch: # 我的配置` 就匹配不上锚点，于是追加第二个
+# 顶层 patch: 键，yaml-cpp 只取最后一个，用户原有的 schema_list 被静默丢弃。
+assert_not_grep "ensureCustomYaml\(" "$delegate"
+assert_not_grep "appendYamlPatchEntries\(" "$delegate"
+assert_not_grep "switcher/hotkeys/@next" "$delegate"
+assert_not_grep "switcher/save_options/@next" "$delegate"
+assert_not_grep "switches/@next" "$delegate"
+
+frost_default="qiwo-rime-data/default.yaml"
+frost_schema="qiwo-rime-data/rime_frost.schema.yaml"
+assert_file "$frost_default"
+assert_file "$frost_schema"
+assert_grep "^[[:space:]]*- F4" "$frost_default"
+assert_grep "^[[:space:]]*- auto_commit_spacing" "$frost_default"
+assert_grep "name: auto_commit_spacing" "$frost_schema"
+assert_grep "关闭中英数字自动空格" "$frost_schema"
+assert_grep "开启中英数字自动空格" "$frost_schema"
+
+# 设备标识落在 sync/ 目录名、WebDAV 路径段与双引号 YAML 标量里，白名单规则
+# 与 qiwo-sync-core / qiwo-android / qiwo-lin 一致
+installation_helper="sources/QiwoInstallationHelper.swift"
+assert_file "$installation_helper"
+assert_grep "character.isNumber" "$installation_helper"
+assert_not_grep "of: \\\" \\\", with" "$installation_helper"
 
 echo "PASS: macOS switcher auto spacing source checks"
