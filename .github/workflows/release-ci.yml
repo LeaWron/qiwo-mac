@@ -84,6 +84,15 @@ jobs:
           tar -czf "package/Qiwo-${VERSION}-update.tar.gz" \
             -C build/Build/Products/Release Qiwo.app
 
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: qiwo-macos
+          path: |
+            package/Qiwo-macOS-*.tar.gz
+            package/Qiwo-*-update.tar.gz
+          if-no-files-found: error
+
       - name: Install periphery
         run: brew install peripheryapp/periphery/periphery
 
@@ -105,8 +114,8 @@ jobs:
           CHANGELOG: ${{ steps.release_log.outputs.changelog }}
         run: |
           if [[ -z "${GH_TOKEN}" ]]; then
-            echo "缺少 QIWO_RELEASES_TOKEN secret（fine-grained PAT，需 qiwo-releases 的 contents:write）" >&2
-            exit 1
+            echo "未配置 QIWO_RELEASES_TOKEN，跳过自动发布（产物在 artifact，可本机 gh 发布）"
+            exit 0
           fi
           VERSION='${{ steps.version.outputs.version }}'
           gh release create "${GITHUB_REF_NAME}" \
@@ -122,9 +131,9 @@ jobs:
           GH_TOKEN: ${{ secrets.QIWO_RELEASES_TOKEN }}
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
-          if [[ -z "${SPARKLE_ED_PRIVATE_KEY}" ]]; then
-            echo "缺少 SPARKLE_ED_PRIVATE_KEY secret（base64 的 Ed25519 seed，与 Info.plist 的 SUPublicEDKey 配对）" >&2
-            exit 1
+          if [[ -z "${SPARKLE_ED_PRIVATE_KEY}" || -z "${GH_TOKEN}" ]]; then
+            echo "未配置 SPARKLE_ED_PRIVATE_KEY / QIWO_RELEASES_TOKEN，跳过 appcast 改写（本机用私钥签名后手动更新）"
+            exit 0
           fi
           VERSION='${{ steps.version.outputs.version }}'
           UPDATE="package/Qiwo-${VERSION}-update.tar.gz"
