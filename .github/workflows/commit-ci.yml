@@ -15,6 +15,15 @@ jobs:
       - name: Setup Rust targets
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
+      # macOS runner 分钟按 10 倍计费，而这一步的 Rust 全量编译约占整个 job
+      # 的一半（实测 140s / 270s）。缓存 registry 与 target 后只重编改动过的
+      # crate。key 随 Cargo.lock 变化。
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: qiwo-sync-core
+          shared-key: qiwo-sync-core-macos
+
       - name: Build qiwo-sync-core (universal)
         run: |
           cargo build --manifest-path qiwo-sync-core/Cargo.toml --release -p qiwo-rime-sync --target aarch64-apple-darwin
