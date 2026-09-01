@@ -15,6 +15,24 @@ jobs:
       - name: Setup Rust targets
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
+      # 两个 core 各自带 rust-toolchain.toml（pin 1.95.0）。Xcode 的
+      # "Build qiwo_input_format" 脚本阶段是 cd 进 crate 目录再调 cargo 的，
+      # 那里生效的是被 pin 的工具链，不是上面 rustup 装的 stable——target 装到
+      # 错的工具链上会报 can't find crate for std（qiwo-win 先踩过同样的坑，
+      # 我当时只看了 cargo --manifest-path 那处，漏了这个脚本阶段）。
+      #
+      # rustup 按当前目录解析活动工具链，所以在各 crate 目录里各 add 一次。
+      - name: Add Apple targets to every active toolchain
+        run: |
+          set -euo pipefail
+          for dir in . qiwo-input-format-core qiwo-sync-core; do
+            if [ -d "$dir" ]; then
+              ( cd "$dir" \
+                && echo "== $dir => $(rustup show active-toolchain)" \
+                && rustup target add aarch64-apple-darwin x86_64-apple-darwin )
+            fi
+          done
+
       # macOS runner 分钟按 10 倍计费，而这一步的 Rust 全量编译约占整个 job
       # 的一半（实测 140s / 270s）。缓存 registry 与 target 后只重编改动过的
       # crate。key 随 Cargo.lock 变化。
