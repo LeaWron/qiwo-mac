@@ -1,110 +1,81 @@
-    齐我输入法
-    爲物雖微情不淺
-    新詩醉墨時一揮
-    別後寄我無辭遠
+# 齐我输入法 · macOS
 
-    　　　——歐陽修
+Qiwo Input Method for macOS —— 基于 [RIME | 中州韵输入法引擎](https://rime.im)
+的输入法，派生自 [rime/squirrel](https://github.com/rime/squirrel)（鼠鬚管）。
 
-今由　[中州韻輸入法引擎／Rime Input Method Engine](https://rime.im)
-及其他開源技術強力驅動
+授权条款：GPLv3
 
-【齐我输入法】輸入法
-===
-[![Download](https://img.shields.io/github/v/release/rime/qiwo)](https://github.com/rime/qiwo/releases/latest)
-[![Build Status](https://github.com/rime/qiwo/actions/workflows/commit-ci.yml/badge.svg)](https://github.com/rime/qiwo/actions/workflows)
-[![GitHub Tag](https://img.shields.io/github/tag/rime/qiwo.svg)](https://github.com/rime/qiwo)
+## 安装
 
-齐我 版權所無
+从 [qiwo-releases](https://github.com/LeaWron/qiwo-releases/releases) 下载
+`mac-v*` 的 `Qiwo-macOS-<版本>.tar.gz`：
 
-授權條款：[GPL v3](https://www.gnu.org/licenses/gpl-3.0.en.html)
+```sh
+tar -xzf Qiwo-macOS-0.1.0.tar.gz
+cd Qiwo-macOS-0.1.0
+./install.sh
+```
 
-項目主頁：[rime.im](https://rime.im)
+装到 `/Library/Input Methods/Qiwo.app`（可用 `--dstroot` 覆盖）。
+适用于 macOS 13.0+，通用二进制（Intel / Apple Silicon）。
+初次安装如果在部分应用里打不出字，注销并重新登录。
 
-您可能還需要 Rime 用於其他操作系統的發行版：
+**不提供 dmg**：没有代码签名，dmg 装法容易被 Gatekeeper 拦下，
+`install.sh` 会在需要时提示如何放行。
 
-  * 【中州韻】（ibus-rime、fcitx-rime）用於 Linux
-  * 【小狼毫】用於 Windows
+## 菜单
 
-安裝輸入法
----
+从输入法指示器菜单进入：重新部署、同步用户数据、WebDAV 同步、WebDAV 设置、
+**齐我助手**、日志、设置、Rime Wiki、**检查更新**。
 
-本品適用於 macOS 13.0+
+「检查更新」走 [Sparkle](https://sparkle-project.org/)，读
+[`appcast/mac.xml`](https://github.com/LeaWron/qiwo-releases/blob/main/appcast/mac.xml)，
+点一下就下载安装完。更新包经 Ed25519 签名，公钥（`SUPublicEDKey`）内嵌在 app 里，
+签名对不上 Sparkle 会拒绝安装。
 
-初次安裝，如果在部份應用程序中打不出字，請註銷並重新登錄。
+## 与上游鼠鬚管的差别
 
-使用輸入法
----
+- **自带数据**：内置[白霜拼音](https://github.com/gaboolic/rime-frost)
+  （经 qiwo-rime-data 整理），扁平铺在 `Qiwo.app/Contents/SharedSupport`
+  ——librime 的 `shared_data_dir` 就是这个目录本身，不能再套一层子目录。
+  装完即用，首次启动不需要从包内往用户目录复制方案。
+- **WebDAV 同步**：链接 `qiwo-sync-core`，与 Windows / Linux / Android 共用同一套
+  同步协议与配置文件（`<Rime 用户目录>/.qiwo-sync/webdav.ini`）。
+  密码存系统钥匙串（服务名 `im.rime.inputmethod.Qiwo.webdav`），不落明文。
+- **中英数字自动空格**：链接 `qiwo-input-format-core`，默认关闭，
+  由 `switcher/save_options` 记忆开关状态。
+- **桌面助手**：`Qiwo.app/Contents/Helpers/qiwo-companion.app` 随包分发，
+  菜单里的「齐我助手」直接拉起，用户不需要另外装。
 
-選取輸入法指示器菜單裏的【ㄓ】字樣圖標，開始用齐我输入法寫字。
-通過快捷鍵 `` Ctrl+` `` 或 `F4` 呼出方案選單、切換輸入方式。
+## 从源码构建
 
-定製輸入法
----
+需要 Xcode 与 Rust（`aarch64-apple-darwin`、`x86_64-apple-darwin` 两个 target
+要在各 crate 目录里分别装——两个 core 各自带 `rust-toolchain.toml` 钉版本，
+而 rustup 按当前目录解析工具链）。
 
-定製方法，請參考線上 [幫助文檔](https://rime.im/docs/)。
+```sh
+git submodule update --init --recursive
+make deps        # librime + 数据
+./action-build.sh release
+```
 
-使用系統輸入法菜單：
+`tests/` 下是源码断言式的测试（跨端行为一致性、默认值、打包路径），CI 会跑。
 
-  * 選中「在線文檔」可打開以上網址
-  * 編輯用戶設定後，選擇「重新部署」以令修改生效
+## 发布
 
-安裝輸入方案
----
+打 `mac-v<版本>` tag 触发 `release-ci`：构建 → 从 qiwo-releases 取最新
+`companion-v*` 的 app 包嵌进 `Contents/Helpers` → 打包安装包与更新包 →
+发布到 qiwo-releases → 用 `SPARKLE_ED_PRIVATE_KEY` 签名更新包并改写
+`appcast/mac.xml`。
 
-使用 [/plum/](https://github.com/rime/plum) 配置管理器獲取更多輸入方案。
+**tag 版本必须与 `CFBundleVersion` 一致**，CI 会对账，不一致直接失败。
 
-致謝
----
+main 分支的推送只跑 `commit-ci`（不发布）。macOS runner 按 10 倍计费，
+所以 tag 之外的构建都尽量少跑。
 
-輸入方案設計：
+## 致谢
 
-  * 【朙月拼音】系列
-
-    感謝 CC-CEDICT、Android 拼音、新酷音、opencc 等開源項目
-
-程序設計：
-
-  * 佛振
-  * Linghua Zhang
-  * Chongyu Zhu
-  * 雪齋
-  * faberii
-  * Chun-wei Kuo
-  * Junlu Cheng
-  * Jak Wings
-  * xiehuc
-
-美術：
-
-  * 圖標設計 佛振、梁海、雨過之後
-  * 配色方案 Aben、Chongyu Zhu、skoj、Superoutman、佛振、梁海
-
-本品引用了以下開源軟件：
-
-  * Boost C++ Libraries  (Boost Software License)
-  * capnproto (MIT License)
-  * darts-clone  (New BSD License)
-  * google-glog  (New BSD License)
-  * Google Test  (New BSD License)
-  * LevelDB  (New BSD License)
-  * librime  (New BSD License)
-  * OpenCC / 開放中文轉換  (Apache License 2.0)
-  * plum / 東風破 (GNU Lesser General Public License 3.0)
-  * Sparkle  (MIT License)
-  * UTF8-CPP  (Boost Software License)
-  * yaml-cpp  (MIT License)
-
-感謝王公子捐贈開發用機。
-
-問題與反饋
----
-
-發現程序有 BUG，或建議，或感想，請反饋到 [Rime 代碼之家討論區](https://github.com/rime/home/discussions)
-
-聯繫方式
----
-
-技術交流，歡迎光臨 [Rime 代碼之家](https://github.com/rime/home)，
-或致信 Rime 開發者 <rimeime@gmail.com>。
-
-謝謝
+派生自 [rime/squirrel](https://github.com/rime/squirrel)，
+构建于 [librime](https://github.com/rime/librime) 之上，
+默认方案来自 [rime-frost](https://github.com/gaboolic/rime-frost)，
+更新框架为 [Sparkle](https://sparkle-project.org/)。
