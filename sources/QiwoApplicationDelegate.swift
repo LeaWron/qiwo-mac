@@ -202,6 +202,35 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     }
   }
 
+  /// 打开齐我助手。
+  ///
+  /// 助手随输入法一起分发，嵌在 Qiwo.app/Contents/Helpers/ 里——用户只看到
+  /// 一个应用，不需要另外装。设置、方案管理与更新检查都归它，与 Windows 一致
+  /// （那边托盘里的「WebDAV 同步设置」已经退役，安装包内置 qiwo-companion.exe）。
+  ///
+  /// 走 NSWorkspace 而不是 Process：助手是个 .app，需要正常的启动语义
+  /// （已在运行时前置到最前，而不是再拉起一个实例）。
+  func openCompanion() {
+    let helpers = Bundle.main.bundleURL
+      .appendingPathComponent("Contents/Helpers", isDirectory: true)
+    let candidates = (try? FileManager.default.contentsOfDirectory(
+      at: helpers, includingPropertiesForKeys: nil)) ?? []
+    guard let app = candidates.first(where: { $0.pathExtension == "app" }) else {
+      // 内置失败时（发布流程没取到助手）退回旧的设置窗口，而不是什么都不发生
+      NSLog("Qiwo Companion not bundled; falling back to the built-in settings window")
+      openWebDavSettings()
+      return
+    }
+
+    let config = NSWorkspace.OpenConfiguration()
+    config.activates = true
+    NSWorkspace.shared.openApplication(at: app, configuration: config) { _, error in
+      if let error {
+        NSLog("Qiwo Companion launch failed: \(error.localizedDescription)")
+      }
+    }
+  }
+
   func openWebDavSettings() {
     if webdavSettingsController == nil {
       webdavSettingsController = QiwoSyncSettingsController()
