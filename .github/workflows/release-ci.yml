@@ -103,19 +103,22 @@ jobs:
       - name: Check Unused Code
         run: periphery scan --relative-results --skip-build --index-store-path build/Index.noindex/DataStore
 
-      - name: Build changelog
+      # 原先用上游 squirrel 的 action-changelog.sh，它取 git describe --tags
+      # 的**任意** tag 作基线——在这个多前缀 tag（win-v* / mac-v* /
+      # companion-v*）的分发体系里会取错，且本仓一个 tag 都没有时直接报错、
+      # 输出一句空的 "**Change log since :**"。换成与 qiwo-win 同一份脚本。
+      - name: Generate release notes
         id: release_log
         run: |
-          echo 'changelog<<EOF' >> $GITHUB_OUTPUT
-          ./action-changelog.sh >> $GITHUB_OUTPUT
-          echo 'EOF' >> $GITHUB_OUTPUT
+          bash tools/release-notes.sh "${GITHUB_REF_NAME}" "${GITHUB_REPOSITORY}"             > "${RUNNER_TEMP}/release-notes.md"
+          echo '--- 生成的发布说明 ---'
+          cat "${RUNNER_TEMP}/release-notes.md"
         if: startsWith(github.ref, 'refs/tags/mac-v')
 
       - name: Publish to qiwo-releases
         if: startsWith(github.ref, 'refs/tags/mac-v')
         env:
           GH_TOKEN: ${{ secrets.QIWO_RELEASES_TOKEN }}
-          CHANGELOG: ${{ steps.release_log.outputs.changelog }}
         run: |
           if [[ -z "${GH_TOKEN}" ]]; then
             echo "未配置 QIWO_RELEASES_TOKEN，跳过自动发布（产物在 artifact，可本机 gh 发布）"
@@ -125,7 +128,7 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             --repo LeaWron/qiwo-releases \
             --title "齐我输入法 macOS ${VERSION}" \
-            --notes "${CHANGELOG}" \
+            --notes-file "${RUNNER_TEMP}/release-notes.md" \
             "package/Qiwo-macOS-${VERSION}.tar.gz" \
             "package/Qiwo-${VERSION}-update.tar.gz"
 
@@ -165,6 +168,10 @@ jobs:
               <link>https://raw.githubusercontent.com/LeaWron/qiwo-releases/main/appcast/mac.xml</link>
               <item>
                 <title>齐我输入法 ${VERSION}</title>
+                <!-- 没有这一行的话，Sparkle 的更新弹窗只显示版本号，用户看不到
+                     这版改了什么。指向 release 页面，内容就是上面
+                     release-notes.sh 生成的那份。qiwo-win 的 appcast 同理。 -->
+                <sparkle:releaseNotesLink>https://github.com/LeaWron/qiwo-releases/releases/tag/${GITHUB_REF_NAME}</sparkle:releaseNotesLink>
                 <pubDate>${PUBDATE}</pubDate>
                 <sparkle:version>${VERSION}</sparkle:version>
                 <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
