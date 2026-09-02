@@ -25,7 +25,7 @@ cd Qiwo-macOS-0.1.0
 
 ## 菜单
 
-从输入法指示器菜单进入：重新部署、同步用户数据、WebDAV 同步、WebDAV 设置、
+从输入法指示器菜单进入：重新部署、同步用户数据、WebDAV 同步、
 **齐我助手**、日志、设置、Rime Wiki、**检查更新**。
 
 「检查更新」走 [Sparkle](https://sparkle-project.org/)，读

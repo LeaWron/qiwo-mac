@@ -268,12 +268,11 @@ final class QiwoInputController: IMKInputController {
     let webdavSync = NSMenuItem(title: NSLocalizedString("WebDAV Sync", comment: "Menu item"), action: #selector(webdavSync), keyEquivalent: "")
     webdavSync.target = self
     menu.addItem(webdavSync)
-    let webdavSettings = NSMenuItem(title: NSLocalizedString("WebDAV Settings...", comment: "Menu item"), action: #selector(webdavSettings), keyEquivalent: "")
-    webdavSettings.target = self
-    menu.addItem(webdavSettings)
     // 助手嵌在 Qiwo.app/Contents/Helpers/ 里随输入法一起装，用户只看到一个应用。
-    // 设置、方案管理与更新检查都归它——与 Windows 一致（那边托盘里的
-    // 「WebDAV 同步设置」已经退役）。上面那条等助手功能补齐后同样退役。
+    // 设置、方案管理与更新检查都归它——与 Windows / Linux 一致。原先这里还有一条
+    // 「WebDAV Settings...」打开内建设置窗，助手把它的字段与动作都覆盖了（同一份
+    // webdav.plist + 同一个钥匙串条目），已退役；设置窗本身留作助手缺席时的兜底，
+    // 见 openCompanion 的回退路径。
     let companion = NSMenuItem(title: NSLocalizedString("Qiwo Companion...", comment: "Menu item"), action: #selector(openCompanion), keyEquivalent: "")
     companion.target = self
     menu.addItem(companion)
@@ -296,10 +295,6 @@ final class QiwoInputController: IMKInputController {
 
   @objc func webdavSync() {
     NSApp.qiwoAppDelegate.qiwoWebDavSync()
-  }
-
-  @objc func webdavSettings() {
-    NSApp.qiwoAppDelegate.openWebDavSettings()
   }
 
   @objc func openCompanion() {
