@@ -86,12 +86,15 @@ jobs:
 
       - name: Upload package artifacts
         uses: actions/upload-artifact@v4
+        # artifact 只是附带产物，发布走 gh release 直传；账号配额撑爆时不应拖垮发版
+        continue-on-error: true
         with:
           name: qiwo-macos
           path: |
             package/Qiwo-macOS-*.tar.gz
             package/Qiwo-*-update.tar.gz
           if-no-files-found: error
+          retention-days: 3
 
       - name: Install periphery
         run: brew install peripheryapp/periphery/periphery
