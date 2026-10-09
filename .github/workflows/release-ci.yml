@@ -98,32 +98,16 @@ jobs:
       # xattr -dr com.apple.quarantine，嵌进去的助手一并被覆盖到。
       #
       # 必须排在 Package 之前：那一步会 ditto 整个 Qiwo.app 进包。
-      - name: Bundle Qiwo Companion
+      - name: Bundle pinned shared Qiwo Companion
         if: startsWith(github.ref, 'refs/tags/mac-v')
-        env:
-          GH_TOKEN: ${{ secrets.QIWO_RELEASES_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::warning::未配置 QIWO_RELEASES_TOKEN，本次不内置助手"
-            exit 0
-          fi
           APP_ROOT=build/Build/Products/Release/Qiwo.app
-          TAG=$(gh api repos/LeaWron/qiwo-releases/releases --jq \
-            '[.[] | select(.tag_name | startswith("companion-v"))] | .[0].tag_name' 2>/dev/null || true)
-          if [ -z "${TAG}" ]; then
-            echo "::warning::分发仓里没有 companion-v* 发布，本次不内置助手"
-            exit 0
-          fi
-          if ! gh release download "${TAG}" -R LeaWron/qiwo-releases \
-               -p '*_macos-app.tar.gz' -D /tmp/companion 2>/dev/null; then
-            echo "::warning::${TAG} 没有 macos-app 产物（早于助手开始发 .app），本次不内置"
-            exit 0
-          fi
+          python3 tools/companion_release.py fetch --lock companion.lock.json --platform macOS --output /tmp/companion
+          VERSION=$(python3 -c 'import json; print(json.load(open("companion.lock.json"))["version"])')
           mkdir -p "${APP_ROOT}/Contents/Helpers"
-          tar -xzf /tmp/companion/*_macos-app.tar.gz -C "${APP_ROOT}/Contents/Helpers"
-          ls -d "${APP_ROOT}/Contents/Helpers"/*.app
-          echo "companion bundled: ${TAG}"
+          tar -xzf "/tmp/companion/qiwo-companion_${VERSION}_macos-app.tar.gz" -C "${APP_ROOT}/Contents/Helpers"
+          test -d "${APP_ROOT}/Contents/Helpers/qiwo-companion.app"
 
       - name: Package installer script
         run: |
