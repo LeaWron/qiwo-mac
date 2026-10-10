@@ -122,7 +122,7 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", exportOnly ? "exporting" : "merging"])
     if exportOnly {
       onMain { rimeAPI.cleanup_all_sessions() }
-      return qiwo_rime_export_own_snapshots(rime_get_api()) != 0
+      return qiwo_rime_export_own_snapshots(rime_get_api_stdbool()) != 0
     }
     let started = onMain { rimeAPI.sync_user_data() }
     guard started else { return false }
@@ -367,7 +367,7 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     print("Initializing la rime...")
     rimeAPI.initialize(nil)
     // check for configuration updates
-    let pending = qiwo_rime_has_pending_deployment(rime_get_api(), QiwoApp.userDir.path) != 0
+    let pending = qiwo_rime_has_pending_deployment(rime_get_api_stdbool(), QiwoApp.userDir.path) != 0
     if (fullCheck || !pending) && rimeAPI.start_maintenance(fullCheck) {
       // update squirrel config
       // print("[DEBUG] maintenance suceeds")
