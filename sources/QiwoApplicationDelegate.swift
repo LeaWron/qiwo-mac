@@ -66,6 +66,9 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
   }
 
   func deploy() {
+    guard nativeTaskGate.try() else { return }
+    defer { nativeTaskGate.unlock() }
+
     print("Start maintenance...")
     self.shutdownRime()
     self.startRime(fullCheck: true)
@@ -73,6 +76,9 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
   }
 
   func syncUserData() {
+    guard nativeTaskGate.try() else { return }
+    defer { nativeTaskGate.unlock() }
+
     print("Sync user data")
     _ = rimeAPI.sync_user_data()
   }
@@ -83,6 +89,7 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
 
   private var webdavSettingsController: QiwoSyncSettingsController?
   private var autoSyncTimer: Timer?
+  private let nativeTaskGate = NSRecursiveLock()
 
   func qiwoWebDavSync() {
     let settings = QiwoWebDavSettings.load()
@@ -105,6 +112,16 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     completion: WebDavSyncCompletion? = nil
   ) {
     DispatchQueue.global(qos: .userInitiated).async { [self] in
+      guard nativeTaskGate.try() else {
+        completion?(false, "另一项同步、部署或清理任务正在进行")
+        return
+      }
+      defer { nativeTaskGate.unlock() }
+      guard !rimeAPI.is_maintenance_mode() else {
+        completion?(false, "输入法正在维护，请稍后重试")
+        return
+      }
+
       if notify {
         QiwoApplicationDelegate.showMessage(msgText:
           NSLocalizedString("WebDAV sync starting...", comment: ""))
@@ -173,32 +190,27 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
 
   private func performAutoSync() {
     let settings = QiwoWebDavSettings.load()
-    let password = QiwoKeychain.loadPassword()
-    let deviceId = settings.resolvedDeviceId
+    runWebDavSync(settings: settings, password: QiwoKeychain.loadPassword(), notify: false)
+  }
 
-    QiwoInstallationHelper.ensure(
-      rimeUserDir: QiwoApp.userDir.path,
-      deviceId: deviceId
-    )
-    QiwoInstallationHelper.ensureSyncExportDir(
-      rimeUserDir: QiwoApp.userDir.path,
-      deviceId: deviceId
-    )
-
-    // 先导出词库
-    _ = rimeAPI.sync_user_data()
-
-    let sync = QiwoWebDavSync(settings: settings, password: password)
-
-    DispatchQueue.global(qos: .utility).async {
-      let result = sync.run(mode: .syncUserDict)
-      if result.success {
-        // 导入词库
-        _ = self.rimeAPI.sync_user_data()
-        print("Auto sync user dict completed")
-      } else {
-        print("Auto sync user dict failed: \(result.output)")
+  private func cleanupRequested(_ notification: Notification) {
+    guard let id = notification.userInfo?["requestId"] as? String,
+          id.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { return }
+    let reply = QiwoApp.userDir.appendingPathComponent(".qiwo-sync/managed-requests/\(id).result.json")
+    func failure(_ message: String) {
+      let object: [String: Any] = ["ok": false, "message": message]
+      if let data = try? JSONSerialization.data(withJSONObject: object) {
+        try? data.write(to: reply, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: reply.path)
       }
+    }
+    DispatchQueue.global(qos: .userInitiated).async { [self] in
+      guard nativeTaskGate.try() else { failure("另一项同步、部署或清理任务正在进行"); return }
+      defer { nativeTaskGate.unlock() }
+      guard !rimeAPI.is_maintenance_mode() else { failure("输入法正在维护，请稍后重试"); return }
+      let sync = QiwoWebDavSync(settings: QiwoWebDavSettings.load(), password: QiwoKeychain.loadPassword())
+      let result = sync.run(mode: .cleanupResiduals, requestId: id)
+      if !result.success { failure("清理未完成，请重新扫描并核对备份") }
     }
   }
 
@@ -394,6 +406,7 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     let notifCenter = DistributedNotificationCenter.default()
     notifCenter.addObserver(forName: .init("QiwoReloadNotification"), object: nil, queue: nil, using: rimeNeedsReload)
     notifCenter.addObserver(forName: .init("QiwoSyncNotification"), object: nil, queue: nil, using: rimeNeedsSync)
+    notifCenter.addObserver(forName: .init("QiwoCleanupNotification"), object: nil, queue: .main, using: cleanupRequested)
     notifCenter.addObserver(forName: .init("QiwoWebDavSyncNotification"), object: nil, queue: nil, using: webDavSyncRequested)
   }
 

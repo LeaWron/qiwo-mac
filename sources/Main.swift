@@ -7,6 +7,7 @@
 
 import Foundation
 import InputMethodKit
+import AppKit
 
 @main
 struct QiwoApp {
@@ -29,6 +30,26 @@ struct QiwoApp {
       let args = CommandLine.arguments
       if args.count > 1 {
         switch args[1] {
+        case "--cleanup-capability":
+          guard QiwoWebDavSync.cleanupSupported() else { exit(1) }
+          print("qiwo-cleanup-v1")
+          return true
+        case "--cleanup":
+          guard args.count == 3, args[2].range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { exit(3) }
+          let id = args[2]
+          let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier!)
+          guard others.contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) else { exit(1) }
+          DistributedNotificationCenter.default().postNotificationName(.init("QiwoCleanupNotification"), object: nil,
+            userInfo: ["requestId": id], deliverImmediately: true)
+          let reply = userDir.appendingPathComponent(".qiwo-sync/managed-requests/\(id).result.json")
+          let deadline = Date().addingTimeInterval(195)
+          while Date() < deadline {
+            if let data = try? Data(contentsOf: reply),
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let ok = object["ok"] as? Bool { exit(ok ? 0 : 1) }
+            Thread.sleep(forTimeInterval: 0.1)
+          }
+          exit(1)
         case "--quit":
           let bundleId = Bundle.main.bundleIdentifier!
           let runningQiwos = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)

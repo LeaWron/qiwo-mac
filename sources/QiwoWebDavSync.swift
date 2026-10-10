@@ -6,6 +6,7 @@ final class QiwoWebDavSync {
     case push
     case pull
     case syncUserDict = "sync-user-dict"
+    case cleanupResiduals = "cleanup-residuals"
   }
 
   private let settings: QiwoWebDavSettings
@@ -16,7 +17,7 @@ final class QiwoWebDavSync {
     self.password = password
   }
 
-  func run(mode: Mode = .sync) -> (success: Bool, exitCode: Int32, output: String) {
+  func run(mode: Mode = .sync, requestId: String? = nil) -> (success: Bool, exitCode: Int32, output: String) {
     guard let syncTool = findSyncTool() else {
       return (false, -1, "qiwo-rime-sync not found in app bundle. Expected at Resources/qiwo-sync/qiwo-rime-sync")
     }
@@ -41,6 +42,8 @@ final class QiwoWebDavSync {
     }
 
     args.append(contentsOf: ["--device-id", settings.resolvedDeviceId])
+
+    if let requestId { args.append(contentsOf: ["--request-id", requestId]) }
 
     var env = ProcessInfo.processInfo.environment
     if !password.isEmpty {
@@ -70,7 +73,29 @@ final class QiwoWebDavSync {
     }
   }
 
+  static func cleanupSupported() -> Bool {
+    let sync = QiwoWebDavSync(settings: QiwoWebDavSettings.load(), password: "")
+    guard let tool = sync.findSyncTool() else { return false }
+    let process = Process()
+    process.executableURL = tool
+    process.arguments = ["cleanup-capability"]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    do {
+      try process.run()
+      process.waitUntilExit()
+      let output = pipe.fileHandleForReading.readDataToEndOfFile()
+      return process.terminationStatus == 0 && String(data: output, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "qiwo-cleanup-v1"
+    } catch { return false }
+  }
+
   private func findSyncTool() -> URL? {
+    if let executable = Bundle.main.executableURL {
+      let tool = executable.deletingLastPathComponent().appendingPathComponent("qiwo-sync/qiwo-rime-sync")
+      if FileManager.default.isExecutableFile(atPath: tool.path) { return tool }
+    }
+
     // 1. App bundle Resources/qiwo-sync/
     if let resourcePath = Bundle.main.resourcePath {
       let bundled = URL(fileURLWithPath: resourcePath)
