@@ -208,22 +208,6 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
       if let requestId { safeReply(requestId, ok: ok && !cancelled, message: message) }
     }
   }
-  private func safeReply(_ requestId: String, ok: Bool, message: String, accepted: Bool = false) {
-    let suffix = accepted ? "accepted" : "result"
-    let path = QiwoApp.userDir.appendingPathComponent(".qiwo-sync/native-requests/\(requestId).\(suffix).json")
-    try? FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-    if let data = try? JSONSerialization.data(withJSONObject: ["ok": ok, "message": message]) {
-      try? data.write(to: path, options: .atomic)
-      try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
-    }
-  }
-  @objc private func safeSyncRequested(_ notification: Notification) {
-    guard let id = notification.userInfo?["requestId"] as? String,
-          id.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
-          let action = notification.userInfo?["action"] as? String,
-          ["sync", "merge", "deploy"].contains(action) else { return }
-    runSafeTask(action: action, requestId: id)
-  }
 
   func startAutoSync() {
     autoSyncTimer?.invalidate()
@@ -523,6 +507,24 @@ private func notificationHandler(contextObject: UnsafeMutableRawPointer?, sessio
 }
 
 private extension QiwoApplicationDelegate {
+  private func safeReply(_ requestId: String, ok: Bool, message: String, accepted: Bool = false) {
+    let suffix = accepted ? "accepted" : "result"
+    let path = QiwoApp.userDir.appendingPathComponent(".qiwo-sync/native-requests/\(requestId).\(suffix).json")
+    try? FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+    if let data = try? JSONSerialization.data(withJSONObject: ["ok": ok, "message": message]) {
+      try? data.write(to: path, options: .atomic)
+      try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
+    }
+  }
+  @objc private func safeSyncRequested(_ notification: Notification) {
+    guard let id = notification.userInfo?["requestId"] as? String,
+          id.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+          let action = notification.userInfo?["action"] as? String,
+          ["sync", "merge", "deploy"].contains(action) else { return }
+    runSafeTask(action: action, requestId: id)
+  }
+
+
   func showStatusMessage(msgTextLong: String?, msgTextShort: String?) {
     if !(msgTextLong ?? "").isEmpty || !(msgTextShort ?? "").isEmpty {
       panel?.updateStatus(long: msgTextLong ?? "", short: msgTextShort ?? "")
