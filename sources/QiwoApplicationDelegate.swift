@@ -224,9 +224,9 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     runSafeTask(action: "sync", settings: settings) { [weak self] _, message in
       DispatchQueue.main.async {
         guard let self else { return }
-        autoSyncRunning = false
-        let delay = message == "另一项同步、部署或清理任务正在进行" ? 5 : Double(autoSyncInterval) * 60
-        autoSyncDeadline = ProcessInfo.processInfo.systemUptime + delay
+        self.autoSyncRunning = false
+        let delay = message == "另一项同步、部署或清理任务正在进行" ? 5 : Double(self.autoSyncInterval) * 60
+        self.autoSyncDeadline = ProcessInfo.processInfo.systemUptime + delay
       }
     }
   }
