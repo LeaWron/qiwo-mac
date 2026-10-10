@@ -32,7 +32,7 @@ struct QiwoApp {
         switch args[1] {
         case "--cleanup-capability":
           guard QiwoWebDavSync.cleanupSupported() else { exit(1) }
-          print("qiwo-cleanup-v1")
+          print("qiwo-cleanup-v2")
           return true
         case "--cleanup":
           guard args.count == 3, args[2].range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { exit(3) }

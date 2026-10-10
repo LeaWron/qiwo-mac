@@ -86,7 +86,7 @@ final class QiwoWebDavSync {
       try process.run()
       process.waitUntilExit()
       let output = pipe.fileHandleForReading.readDataToEndOfFile()
-      return process.terminationStatus == 0 && String(data: output, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "qiwo-cleanup-v1"
+      return process.terminationStatus == 0 && String(data: output, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "qiwo-cleanup-v2"
     } catch { return false }
   }
 

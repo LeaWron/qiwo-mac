@@ -210,7 +210,9 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
       guard !rimeAPI.is_maintenance_mode() else { failure("输入法正在维护，请稍后重试"); return }
       let sync = QiwoWebDavSync(settings: QiwoWebDavSettings.load(), password: QiwoKeychain.loadPassword())
       let result = sync.run(mode: .cleanupResiduals, requestId: id)
-      if !result.success { failure("清理未完成，请重新扫描并核对备份") }
+      if !result.success && !FileManager.default.fileExists(atPath: reply.path) {
+        failure("清理未完成，请重新扫描并核对备份")
+      }
     }
   }
 
