@@ -124,7 +124,7 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
       onMain { rimeAPI.cleanup_all_sessions() }
       return qiwo_rime_export_own_snapshots(rime_get_api_stdbool()) != 0
     }
-    let started = onMain { rimeAPI.sync_user_data() }
+    let started = onMain { qiwo_rime_start_snapshot_merge(rime_get_api_stdbool()) != 0 }
     guard started else { return false }
     // Joining is off the input thread. Never terminate an in-progress native write.
     rimeAPI.join_maintenance_thread()
