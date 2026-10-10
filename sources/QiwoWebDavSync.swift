@@ -17,7 +17,7 @@ final class QiwoWebDavSync {
     self.password = password
   }
 
-  func run(mode: Mode = .sync, requestId: String? = nil) -> (success: Bool, exitCode: Int32, output: String) {
+  func run(mode: Mode = .sync, requestId: String? = nil, nativeTaskId: String? = nil) -> (success: Bool, exitCode: Int32, output: String) {
     guard let syncTool = findSyncTool() else {
       return (false, -1, "qiwo-rime-sync not found in app bundle. Expected at Resources/qiwo-sync/qiwo-rime-sync")
     }
@@ -46,6 +46,7 @@ final class QiwoWebDavSync {
     if let requestId { args.append(contentsOf: ["--request-id", requestId]) }
 
     var env = ProcessInfo.processInfo.environment
+    if let nativeTaskId { env["QIWO_NATIVE_TASK_ID"] = nativeTaskId }
     if !password.isEmpty {
       env["QIWO_WEBDAV_PASSWORD"] = password
       args.append(contentsOf: ["--password-env", "QIWO_WEBDAV_PASSWORD"])
@@ -62,9 +63,16 @@ final class QiwoWebDavSync {
 
     do {
       try process.run()
-      process.waitUntilExit()
-
+      if let nativeTaskId {
+        DispatchQueue.global(qos: .utility).async {
+          while process.isRunning {
+            if Self.cancelled(nativeTaskId) { process.terminate(); return }
+            Thread.sleep(forTimeInterval: 0.1)
+          }
+        }
+      }
       let data = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
       let output = String(data: data, encoding: .utf8) ?? ""
 
       return (process.terminationStatus == 0, process.terminationStatus, output)
@@ -87,6 +95,36 @@ final class QiwoWebDavSync {
       process.waitUntilExit()
       let output = pipe.fileHandleForReading.readDataToEndOfFile()
       return process.terminationStatus == 0 && String(data: output, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "qiwo-cleanup-v2"
+    } catch { return false }
+  }
+
+  static func cancelled(_ id: String) -> Bool {
+    FileManager.default.fileExists(atPath: QiwoApp.userDir.appendingPathComponent(".qiwo-sync/native-cancel/\(id)").path)
+  }
+
+  static func control(_ arguments: [String]) -> (ok: Bool, code: Int32, output: String) {
+    let sync = QiwoWebDavSync(settings: QiwoWebDavSettings.load(), password: "")
+    guard let tool = sync.findSyncTool() else { return (false, -1, "") }
+    let process = Process(); process.executableURL = tool
+    process.arguments = arguments + ["--rime-user-dir", QiwoApp.userDir.path]
+    let pipe = Pipe(); process.standardOutput = pipe;process.standardError = FileHandle.nullDevice
+    do {
+      try process.run()
+      let data = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      return (process.terminationStatus == 0, process.terminationStatus,
+        String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+    } catch { return (false, -1, "") }
+  }
+
+  static func syncApplySupported() -> Bool {
+    let sync = QiwoWebDavSync(settings: QiwoWebDavSettings.load(), password: "")
+    guard let tool = sync.findSyncTool() else { return false }
+    let process = Process();process.executableURL = tool;process.arguments = ["sync-apply-capability"]
+    let pipe = Pipe();process.standardOutput = pipe;process.standardError = FileHandle.nullDevice
+    do {
+      try process.run();let data = pipe.fileHandleForReading.readDataToEndOfFile();process.waitUntilExit()
+      return process.terminationStatus == 0 && String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "qiwo-sync-apply-v1"
     } catch { return false }
   }
 

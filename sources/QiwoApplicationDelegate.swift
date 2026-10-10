@@ -65,132 +65,186 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     panel?.hide()
   }
 
-  func deploy() {
-    guard nativeTaskGate.try() else { return }
-    defer { nativeTaskGate.unlock() }
-
-    print("Start maintenance...")
-    self.shutdownRime()
-    self.startRime(fullCheck: true)
-    self.loadSettings()
-  }
-
-  func syncUserData() {
-    guard nativeTaskGate.try() else { return }
-    defer { nativeTaskGate.unlock() }
-
-    print("Sync user data")
-    _ = rimeAPI.sync_user_data()
-  }
-
-  // MARK: - WebDAV sync
+  func deploy() { runSafeTask(action: "deploy") }
+  func syncUserData() { runSafeTask(action: "local") }
 
   typealias WebDavSyncCompletion = (_ success: Bool, _ message: String) -> Void
-
   private var webdavSettingsController: QiwoSyncSettingsController?
   private var autoSyncTimer: Timer?
+  private var autoSyncInterval = 0
+  private var autoSyncDeadline: TimeInterval = 0
+  private var autoSyncRunning = false
   private let nativeTaskGate = NSRecursiveLock()
+  private let dictionaryLock = NSLock()
+  private var dictionaryBusy = false
+  private var dictionarySucceeded = false
+  private var lastInputActivity = ProcessInfo.processInfo.systemUptime
 
-  func qiwoWebDavSync() {
-    let settings = QiwoWebDavSettings.load()
-    let password = QiwoKeychain.loadPassword()
-    runWebDavSync(settings: settings, password: password, notify: true)
+  var dictionaryTaskActive: Bool {
+    dictionaryLock.lock(); defer { dictionaryLock.unlock() }
+    return dictionaryBusy
+  }
+  func noteInputActivity() { lastInputActivity = ProcessInfo.processInfo.systemUptime }
+  func dictionaryNotification(_ value: String?) -> Bool {
+    dictionaryLock.lock(); defer { dictionaryLock.unlock() }
+    guard dictionaryBusy else { return false }
+    if value == "success" { dictionarySucceeded = true }
+    if value == "failure" { dictionarySucceeded = false }
+    return true
+  }
+  private func onMain<T>(_ work: () -> T) -> T {
+    if Thread.isMainThread { return work() }
+    return DispatchQueue.main.sync(execute: work)
+  }
+  private func setDictionaryBusy(_ value: Bool) {
+    dictionaryLock.lock();dictionaryBusy = value
+    if value { dictionarySucceeded = false }
+    dictionaryLock.unlock()
+  }
+  private func waitAndReserveDictionary(_ id: String, phase: String) -> Bool {
+    _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", phase])
+    while !QiwoWebDavSync.cancelled(id) {
+      let ready = onMain {
+        guard !dictionaryTaskActive, !rimeAPI.is_maintenance_mode(),
+              ProcessInfo.processInfo.systemUptime - lastInputActivity >= 5,
+              QiwoInputController.inputIdle() else { return false }
+        setDictionaryBusy(true)
+        return true
+      }
+      if ready { return true }
+      Thread.sleep(forTimeInterval: 0.2)
+    }
+    return false
+  }
+  private func runDictionary(_ id: String, exportOnly: Bool) -> Bool {
+    guard waitAndReserveDictionary(id, phase: exportOnly ? "waiting-export" : "waiting-merge") else { return false }
+    defer { setDictionaryBusy(false) }
+    _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", exportOnly ? "exporting" : "merging"])
+    if exportOnly {
+      onMain { rimeAPI.cleanup_all_sessions() }
+      return qiwo_rime_export_own_snapshots(rime_get_api()) != 0
+    }
+    let started = onMain { rimeAPI.sync_user_data() }
+    guard started else { return false }
+    // Joining is off the input thread. Never terminate an in-progress native write.
+    rimeAPI.join_maintenance_thread()
+    dictionaryLock.lock(); defer { dictionaryLock.unlock() }
+    return dictionarySucceeded
   }
 
-  func qiwoWebDavSync(
-    settings: QiwoWebDavSettings,
-    password: String,
-    completion: @escaping WebDavSyncCompletion
-  ) {
-    runWebDavSync(settings: settings, password: password, notify: false, completion: completion)
+  func qiwoWebDavSync() { runSafeTask(action: "sync") }
+  func qiwoWebDavSync(settings: QiwoWebDavSettings, password: String, completion: @escaping WebDavSyncCompletion) {
+    runSafeTask(action: "sync", settings: settings, password: password, completion: completion)
   }
-
-  private func runWebDavSync(
-    settings: QiwoWebDavSettings,
-    password: String,
-    notify: Bool,
-    completion: WebDavSyncCompletion? = nil
-  ) {
+  private func runSafeTask(action: String, settings provided: QiwoWebDavSettings? = nil,
+                           password providedPassword: String? = nil, requestId: String? = nil,
+                           completion: WebDavSyncCompletion? = nil) {
     DispatchQueue.global(qos: .userInitiated).async { [self] in
       guard nativeTaskGate.try() else {
         completion?(false, "另一项同步、部署或清理任务正在进行")
+        if let requestId { safeReply(requestId, ok: false, message: "任务冲突，请稍后重试") }
         return
       }
       defer { nativeTaskGate.unlock() }
-      guard !rimeAPI.is_maintenance_mode() else {
-        completion?(false, "输入法正在维护，请稍后重试")
+      let settings = provided ?? QiwoWebDavSettings.load()
+      let phase = action == "deploy" ? "waiting-deploy" : action == "merge" ? "waiting-merge" : "waiting-export"
+      let begun = QiwoWebDavSync.control(["native-task", "--owner-pid", String(ProcessInfo.processInfo.processIdentifier), "--phase", phase])
+      guard begun.ok, begun.output.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+        completion?(false, "无法创建原生同步任务")
+        if let requestId { safeReply(requestId, ok: false, message: "无法创建原生任务") }
         return
       }
-
-      if notify {
-        QiwoApplicationDelegate.showMessage(msgText:
-          NSLocalizedString("WebDAV sync starting...", comment: ""))
-      }
-
-      // 1. 确保 installation.yaml 配置了 sync_dir 和 installation_id
-      let deviceId = settings.resolvedDeviceId
-      QiwoInstallationHelper.ensure(
-        rimeUserDir: QiwoApp.userDir.path,
-        deviceId: deviceId
-      )
-      QiwoInstallationHelper.ensureSyncExportDir(
-        rimeUserDir: QiwoApp.userDir.path,
-        deviceId: deviceId
-      )
-
-      // 2. 先导出用户词库
-      _ = self.rimeAPI.sync_user_data()
-
-      // 3. WebDAV 同步（配置 + 用户词库）
-      let sync = QiwoWebDavSync(settings: settings, password: password)
-      let result = sync.run(mode: .sync)
-
-      let message: String
-      if result.success {
-        // 4. 导入合并用户词库
-        _ = self.rimeAPI.sync_user_data()
-
-        // 5. 重新部署
-        self.deploy()
-
-        message = NSLocalizedString("WebDAV sync completed.", comment: "")
+      let id = begun.output
+      if let requestId { safeReply(requestId, ok: true, message: id, accepted: true) }
+      var ok = true
+      var fileOK = true
+      if action == "deploy" {
+        let token = QiwoWebDavSync.control(["apply-state", "--kind", "deploy"])
+        ok = token.ok && waitAndReserveDictionary(id, phase: "waiting-deploy")
+        if ok {
+          _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", "deploying"])
+          onMain { shutdownRime() }
+          rimeAPI.initialize(nil)
+          let deployed = rimeAPI.deploy()
+          let configured = rimeAPI.deploy_config_file("squirrel.yaml", "config_version")
+          rimeAPI.join_maintenance_thread()
+          onMain { loadSettings() }
+          setDictionaryBusy(false)
+          ok = deployed && configured
+        }
+        if token.ok {
+          let outcome = ok ? "succeeded" : QiwoWebDavSync.cancelled(id) ? "cancelled" : "failed"
+          ok = QiwoWebDavSync.control(["apply-state", "--complete", token.output, "--outcome", outcome]).ok && ok
+        }
       } else {
-        message = result.output.isEmpty
-          ? "WebDAV sync failed (exit code \(result.exitCode))."
-          : result.output
+        if action != "merge" {
+          ok = runDictionary(id, exportOnly: true)
+          if ok && action == "sync" && !QiwoWebDavSync.cancelled(id) {
+            _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", "network"])
+            let result = QiwoWebDavSync(settings: settings, password: providedPassword ?? QiwoKeychain.loadPassword())
+              .run(mode: .sync, nativeTaskId: id)
+            fileOK = result.success
+            let notice = QiwoWebDavSync.control(["sync-state", "--notify-deploy"])
+            if notice.ok { Self.showMessage(msgText: "配置或词典已更新，请在齐我助手中查看变更并手动部署。") }
+          }
+        }
+        if ok && !QiwoWebDavSync.cancelled(id) {
+          let pending = QiwoWebDavSync.control(["sync-state", "--pending", "merge"])
+          if pending.ok || action == "local" {
+            let token = QiwoWebDavSync.control(["apply-state", "--kind", "merge"])
+            ok = token.ok && runDictionary(id, exportOnly: false)
+            if token.ok {
+              let outcome = ok ? "succeeded" : QiwoWebDavSync.cancelled(id) ? "cancelled" : "failed"
+              ok = QiwoWebDavSync.control(["apply-state", "--complete", token.output, "--outcome", outcome]).ok && ok
+            }
+          } else if pending.code != 10 { ok = false }
+        }
+        ok = ok && fileOK
       }
-
-      if notify {
-        QiwoApplicationDelegate.showMessage(msgText: message)
-      }
-      completion?(result.success, message)
+      let cancelled = QiwoWebDavSync.cancelled(id)
+      _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", cancelled ? "cancelled" : ok ? "succeeded" : "failed"])
+      let message = cancelled ? "任务已取消，已应用内容及待处理记录已保留" : ok ? "任务已完成，请查看词库合并及待部署状态" : "任务未全部完成，请查看文件同步与词库合并状态"
+      completion?(ok && !cancelled, message)
+      if let requestId { safeReply(requestId, ok: ok && !cancelled, message: message) }
     }
+  }
+  private func safeReply(_ requestId: String, ok: Bool, message: String, accepted: Bool = false) {
+    let suffix = accepted ? "accepted" : "result"
+    let path = QiwoApp.userDir.appendingPathComponent(".qiwo-sync/native-requests/\(requestId).\(suffix).json")
+    try? FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+    if let data = try? JSONSerialization.data(withJSONObject: ["ok": ok, "message": message]) {
+      try? data.write(to: path, options: .atomic)
+      try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
+    }
+  }
+  @objc private func safeSyncRequested(_ notification: Notification) {
+    guard let id = notification.userInfo?["requestId"] as? String,
+          id.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+          let action = notification.userInfo?["action"] as? String,
+          ["sync", "merge", "deploy"].contains(action) else { return }
+    runSafeTask(action: action, requestId: id)
   }
 
   func startAutoSync() {
-    let settings = QiwoWebDavSettings.load()
-    guard settings.autoSync, settings.syncIntervalMinutes > 0 else {
-      stopAutoSync()
-      return
-    }
-
-    let interval = TimeInterval(settings.syncIntervalMinutes * 60)
     autoSyncTimer?.invalidate()
-    autoSyncTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-      self?.performAutoSync()
-    }
-    // 立即执行一次
-    performAutoSync()
+    autoSyncTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.performAutoSync() }
   }
-
-  func stopAutoSync() {
-    autoSyncTimer?.invalidate()
-    autoSyncTimer = nil
-  }
-
+  func stopAutoSync() { autoSyncTimer?.invalidate(); autoSyncTimer = nil }
   private func performAutoSync() {
     let settings = QiwoWebDavSettings.load()
-    runWebDavSync(settings: settings, password: QiwoKeychain.loadPassword(), notify: false)
+    let interval = settings.autoSync ? settings.syncIntervalMinutes : 0
+    let now = ProcessInfo.processInfo.systemUptime
+    if interval != autoSyncInterval { autoSyncInterval = interval; autoSyncDeadline = now + Double(interval) * 60 }
+    guard interval > 0, !autoSyncRunning, now >= autoSyncDeadline else { return }
+    autoSyncRunning = true
+    runSafeTask(action: "sync", settings: settings) { [weak self] _, message in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        autoSyncRunning = false
+        let delay = message == "另一项同步、部署或清理任务正在进行" ? 5 : Double(autoSyncInterval) * 60
+        autoSyncDeadline = ProcessInfo.processInfo.systemUptime + delay
+      }
+    }
   }
 
   private func cleanupRequested(_ notification: Notification) {
@@ -329,7 +383,8 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     print("Initializing la rime...")
     rimeAPI.initialize(nil)
     // check for configuration updates
-    if rimeAPI.start_maintenance(fullCheck) {
+    let pending = qiwo_rime_has_pending_deployment(rime_get_api(), QiwoApp.userDir.path) != 0
+    if (fullCheck || !pending) && rimeAPI.start_maintenance(fullCheck) {
       // update squirrel config
       // print("[DEBUG] maintenance suceeds")
       _ = rimeAPI.deploy_config_file("squirrel.yaml", "config_version")
@@ -402,6 +457,7 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
   // any menuItems without an action will be disabled when displayed in the Text
   // Input Menu.
   func addObservers() {
+    DistributedNotificationCenter.default().addObserver(self, selector: #selector(safeSyncRequested(_:)), name: .init("QiwoSafeSyncNotification"), object: nil)
     let center = NSWorkspace.shared.notificationCenter
     center.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: nil, using: workspaceWillPowerOff)
 
@@ -426,6 +482,7 @@ private func notificationHandler(contextObject: UnsafeMutableRawPointer?, sessio
   let messageType = messageTypeC.map { String(cString: $0) }
   let messageValue = messageValueC.map { String(cString: $0) }
   if messageType == "deploy" {
+    if delegate.dictionaryNotification(messageValue) { return }
     switch messageValue {
     case "start":
       QiwoApplicationDelegate.showMessage(msgText: NSLocalizedString("deploy_start", comment: ""))

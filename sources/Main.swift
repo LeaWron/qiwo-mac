@@ -30,6 +30,32 @@ struct QiwoApp {
       let args = CommandLine.arguments
       if args.count > 1 {
         switch args[1] {
+        case "--sync-apply-capability":
+          guard QiwoWebDavSync.syncApplySupported() else { exit(1) }
+          let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier!)
+          guard others.contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) else { exit(1) }
+          print("qiwo-sync-apply-v1")
+          return true
+        case "--safe-sync", "--merge-pending", "--safe-deploy":
+          let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier!)
+          guard others.contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) else { exit(1) }
+          let id = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
+          let action = args[1] == "--safe-deploy" ? "deploy" : args[1] == "--merge-pending" ? "merge" : "sync"
+          DistributedNotificationCenter.default().postNotificationName(.init("QiwoSafeSyncNotification"), object: nil,
+            userInfo: ["requestId": id, "action": action], deliverImmediately: true)
+          let folder = userDir.appendingPathComponent(".qiwo-sync/native-requests")
+          let accepted = folder.appendingPathComponent("\(id).accepted.json")
+          let reply = folder.appendingPathComponent("\(id).result.json")
+          let acceptanceDeadline = Date().addingTimeInterval(10)
+          while true {
+            if let data = try? Data(contentsOf: reply), data.count < 65536,
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let ok = object["ok"] as? Bool { exit(ok ? 0 : 1) }
+            if !FileManager.default.fileExists(atPath: accepted.path) && Date() > acceptanceDeadline { exit(1) }
+            if !NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier!)
+                .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) { exit(1) }
+            Thread.sleep(forTimeInterval: 0.1)
+          }
         case "--cleanup-capability":
           guard QiwoWebDavSync.cleanupSupported() else { exit(1) }
           print("qiwo-cleanup-v2")

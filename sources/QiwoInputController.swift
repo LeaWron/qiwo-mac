@@ -8,6 +8,21 @@
 import InputMethodKit
 
 final class QiwoInputController: IMKInputController {
+  private static let controllers = NSHashTable<QiwoInputController>.weakObjects()
+  static func inputIdle() -> Bool {
+    for controller in controllers.allObjects {
+      if !controller.preedit.isEmpty || controller.chordKeyCount > 0 { return false }
+      if controller.session != 0 {
+        var context = RimeContext_stdbool.rimeStructInit()
+        if controller.rimeAPI.get_context(controller.session, &context) {
+          let composing = context.composition.length > 0 || context.menu.num_candidates > 0
+          controller.rimeAPI.free_context(&context)
+          if composing { return false }
+        }
+      }
+    }
+    return true
+  }
   private static let keyRollOver = 50
   private static var unknownAppCnt: UInt = 0
 
@@ -37,6 +52,10 @@ final class QiwoInputController: IMKInputController {
   // swiftlint:disable:next cyclomatic_complexity
   override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
     guard let event = event else { return false }
+    Self.controllers.add(self)
+    let delegate = NSApp.qiwoAppDelegate
+    delegate.noteInputActivity()
+    if delegate.dictionaryTaskActive || rimeAPI.is_maintenance_mode() { return false }
     let modifiers = event.modifierFlags
     let changes = lastModifiers.symmetricDifference(modifiers)
 
@@ -147,6 +166,8 @@ final class QiwoInputController: IMKInputController {
   }
 
   func selectCandidate(_ index: Int) -> Bool {
+    NSApp.qiwoAppDelegate.noteInputActivity()
+    if NSApp.qiwoAppDelegate.dictionaryTaskActive { return false }
     let success = rimeAPI.select_candidate_on_current_page(session, index)
     if success {
       rimeUpdate()

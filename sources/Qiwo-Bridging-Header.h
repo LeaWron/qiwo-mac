@@ -7,3 +7,5 @@
 #import <rime_api.h>
 #import <rime/key_table.h>
 #import <qiwo_input_format.h>
+
+#import "../qiwo-sync-core/native/rime_sync.h"
