@@ -80,6 +80,8 @@ jobs:
           tar -czf "${ARCHIVE}" -C package "Qiwo-macOS-${VERSION}"
 
       - name: Upload installer script package
+        # Optional CI backup; releases upload their files directly below.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: Qiwo-macOS-${{ env.git_ref_name }}

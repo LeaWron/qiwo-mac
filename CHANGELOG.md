@@ -1,3 +1,8 @@
+## 齊我 macOS 0.1.7 (2026-11-25)
+
+- 包含 0.1.6 的完整修復；0.1.6 未正式發布，構建在可選 artifact 備份配額處失敗。
+- CI artifact 備份配額用盡時不再阻擋正式 Release 附件及 appcast 發布。
+
 ## 齊我 macOS 0.1.6 (2026-11-25)
 
 - 打包官方同版本 librime Lua、predict 和 octagram 插件，避免同步後的 Lua 功能缺失。

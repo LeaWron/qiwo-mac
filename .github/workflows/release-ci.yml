@@ -137,6 +137,8 @@ jobs:
             -C build/Build/Products/Release Qiwo.app
 
       - name: Upload package artifacts
+        # Optional CI backup; releases upload their files directly below.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: qiwo-macos
