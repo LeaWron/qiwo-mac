@@ -155,12 +155,17 @@ XCODE_CONFIGURATION ?= Release
 SHARED_SUPPORT_DIR = $(DERIVED_DATA_PATH)/Build/Products/$(XCODE_CONFIGURATION)/Qiwo.app/Contents/SharedSupport
 
 stage-shared-data:
+	# Official librime ships optional engines as dynamic plugins.
+	test -f lib/rime-plugins/librime-lua.dylib
+	mkdir -p "$(SHARED_SUPPORT_DIR)/../Frameworks/rime-plugins"
+	ditto lib/rime-plugins "$(SHARED_SUPPORT_DIR)/../Frameworks/rime-plugins"
 	test -f "$(RIME_FROST_DATA)"
 	test -d "$(SHARED_SUPPORT_DIR)"
 	ditto "data/rime-frost" "$(SHARED_SUPPORT_DIR)"
 	rm -rf "$(SHARED_SUPPORT_DIR)/.git" "$(SHARED_SUPPORT_DIR)/.github" "$(SHARED_SUPPORT_DIR)/tools" "$(SHARED_SUPPORT_DIR)/README.md"
 	# 内置数据是 GPL-3.0：§4 许可证随分发，§5(a) 声明改动。与 build.bat 一致。
 	if [ -f "$(SHARED_SUPPORT_DIR)/LICENSE" ]; then mv "$(SHARED_SUPPORT_DIR)/LICENSE" "$(SHARED_SUPPORT_DIR)/LICENSE.rime-data.txt"; fi
+	python3 tools/stage-editor-defaults.py "$(SHARED_SUPPORT_DIR)"
 	# 这几条各自对应一个曾经真实存在的缺口，装不全时立刻失败而不是发出去
 	test -f "$(SHARED_SUPPORT_DIR)/default.yaml"
 	test -f "$(SHARED_SUPPORT_DIR)/rime_frost.schema.yaml"

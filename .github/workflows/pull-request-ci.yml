@@ -55,7 +55,7 @@ jobs:
         run: ./action-build.sh release
 
       - name: Install periphery
-        run: brew install peripheryapp/periphery/periphery
+        run: brew install periphery
 
       - name: Check Unused Code
         run: periphery scan --relative-results --skip-build --index-store-path build/Index.noindex/DataStore
@@ -68,6 +68,11 @@ jobs:
           test -x build/Build/Products/Release/Qiwo.app/Contents/MacOS/qiwo-sync/qiwo-rime-sync
           rm -rf "${PACKAGE_DIR}" "${ARCHIVE}"
           mkdir -p "${PACKAGE_DIR}"
+          # Data and helper apps are staged after Xcode signs the bundle.
+          # Seal the final artifact, then reject invalid bundles before upload.
+          python3 tools/check-rime-runtime.py build/Build/Products/Release/Qiwo.app
+          codesign --force --deep --sign - --preserve-metadata=identifier,entitlements,flags,runtime build/Build/Products/Release/Qiwo.app
+          codesign --verify --deep --strict build/Build/Products/Release/Qiwo.app
           ditto build/Build/Products/Release/Qiwo.app "${PACKAGE_DIR}/Qiwo.app"
           cp scripts/install-from-release.sh "${PACKAGE_DIR}/install.sh"
           cp scripts/postinstall "${PACKAGE_DIR}/postinstall"

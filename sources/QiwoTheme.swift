@@ -223,7 +223,7 @@ final class QiwoTheme {
     var commentFontSize = config.getDouble("style/comment_font_point")
 
     let colorSchemeOption = dark ? "style/color_scheme_dark" : "style/color_scheme"
-    if let colorScheme = config.getString(colorSchemeOption) {
+    if let colorScheme = config.getString(colorSchemeOption) ?? (dark ? config.getString("style/color_scheme") : nil) {
       if colorScheme != "native" {
         native = false
         let prefix = "preset_color_schemes/\(colorScheme)"

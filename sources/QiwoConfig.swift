@@ -31,6 +31,7 @@ final class QiwoConfig {
   }
 
   func close() {
+    cache.removeAll()
     if isOpen {
       _ = rimeAPI.config_close(&config)
       baseConfig = nil

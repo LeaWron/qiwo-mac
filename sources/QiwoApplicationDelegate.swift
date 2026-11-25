@@ -165,6 +165,8 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
           _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", "deploying"])
           onMain { shutdownRime() }
           rimeAPI.initialize(nil)
+          // finalize unloads deployment modules; deploy() does not reload them.
+          rimeAPI.deployer_initialize(nil)
           let deployed = rimeAPI.deploy()
           let configured = rimeAPI.deploy_config_file("squirrel.yaml", "config_version")
           rimeAPI.join_maintenance_thread()
