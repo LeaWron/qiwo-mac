@@ -139,7 +139,7 @@ assert_grep "关闭中英数字自动空格" "$frost_schema"
 assert_grep "开启中英数字自动空格" "$frost_schema"
 
 # 设备标识落在 sync/ 目录名、WebDAV 路径段与双引号 YAML 标量里，白名单规则
-# 与 qiwo-sync-core / qiwo-android / qiwo-lin 一致
+# 与 qiwo-sync-core / qiwo-android / qiwo-ibus 一致
 installation_helper="sources/QiwoInstallationHelper.swift"
 assert_file "$installation_helper"
 assert_grep "character.isNumber" "$installation_helper"

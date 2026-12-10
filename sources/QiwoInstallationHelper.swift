@@ -103,7 +103,7 @@ enum QiwoInstallationHelper {
   /// Rime deploying, with nothing pointing at the cause.
   ///
   /// Mirrors `installation::safe_device_id` in qiwo-sync-core,
-  /// `QiwoSync.safeDeviceId` in qiwo-android and the sanitiser in qiwo-lin's
+  /// `QiwoSync.safeDeviceId` in qiwo-android and the sanitiser in qiwo-ibus's
   /// `rime_main.c`; pinned by `device_id_cases.jsonl`. Change them together.
   private static func makeSafeId(_ deviceId: String) -> String {
     var out = ""
