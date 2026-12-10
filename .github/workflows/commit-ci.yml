@@ -124,8 +124,7 @@ jobs:
           codesign --force --deep --sign - --preserve-metadata=identifier,entitlements,flags,runtime build/Build/Products/Release/Qiwo.app
           codesign --verify --deep --strict build/Build/Products/Release/Qiwo.app
           ditto build/Build/Products/Release/Qiwo.app "${PACKAGE_DIR}/Qiwo.app"
-          cp scripts/install-from-release.sh "${PACKAGE_DIR}/install.sh"
-          cp scripts/postinstall "${PACKAGE_DIR}/postinstall"
+          bash package/make_archive --installer-dir "${PACKAGE_DIR}"
           chmod +x "${PACKAGE_DIR}/install.sh" "${PACKAGE_DIR}/postinstall"
           tar -czf "${ARCHIVE}" -C package "Qiwo-macOS-${VERSION}"
 

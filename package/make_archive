@@ -3,7 +3,18 @@
 
 set -e
 
-cd "$(dirname $0)"
+# CI archives and local packaging use the same self-contained install.sh.
+if [[ "${1:-}" == --installer-dir ]]; then
+    target="${2:?missing destination for --installer-dir}"
+    mkdir -p "$target"
+    package_root="$(cd "$(dirname "$0")/.." && pwd)"
+    cp "$package_root/scripts/install-from-release.sh" "$target/install.sh"
+    cp "$package_root/scripts/postinstall" "$target/postinstall"
+    chmod +x "$target/install.sh" "$target/postinstall"
+    exit 0
+fi
+
+cd "$(dirname "$0")"
 source common.sh
 
 app_version="$(get_app_version)"
