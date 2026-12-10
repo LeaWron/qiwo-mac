@@ -126,8 +126,7 @@ copy-rime-frost-data:
 	test -f "$(QIWO_FROST_ROOT)/rime_frost.schema.yaml"
 	rm -rf data/rime-frost
 	mkdir -p data/rime-frost
-	cp -R "$(QIWO_FROST_ROOT)/." data/rime-frost/
-	rm -rf data/rime-frost/.git
+	python3 "$(QIWO_FROST_ROOT)/tools/stage_distribution.py" "$(QIWO_FROST_ROOT)" data/rime-frost
 
 copy-opencc-data:
 	mkdir -p data/opencc
@@ -147,9 +146,8 @@ deps: librime data
 # Linux（/usr/share/qiwo/rime-data）一致：共享层整体由安装覆盖，用户目录只放
 # 个人文件。
 #
-# 必须在 xcodebuild 之后执行：14 个同名文件（default.yaml、essay.txt、
-# symbols.yaml、punctuation.yaml、key_bindings.yaml，以及 bopomofo / cangjie5 /
-# stroke 各方案）以 qiwo-rime-data 为准，与 build.bat 的覆盖顺序一致。
+# 必须在 xcodebuild 之后覆盖共享数据，并清理 Plum/旧构建留下的已下线方案。
+# 平台专有配置和 OpenCC 文件保留；统一工具负责分发排除与桌面平台层。
 .PHONY: stage-shared-data
 XCODE_CONFIGURATION ?= Release
 SHARED_SUPPORT_DIR = $(DERIVED_DATA_PATH)/Build/Products/$(XCODE_CONFIGURATION)/Qiwo.app/Contents/SharedSupport
@@ -161,7 +159,7 @@ stage-shared-data:
 	ditto lib/rime-plugins "$(SHARED_SUPPORT_DIR)/../Frameworks/rime-plugins"
 	test -f "$(RIME_FROST_DATA)"
 	test -d "$(SHARED_SUPPORT_DIR)"
-	ditto "data/rime-frost" "$(SHARED_SUPPORT_DIR)"
+	python3 "$(QIWO_FROST_ROOT)/tools/stage_distribution.py" "$(QIWO_FROST_ROOT)" "$(SHARED_SUPPORT_DIR)"
 	rm -rf "$(SHARED_SUPPORT_DIR)/.git" "$(SHARED_SUPPORT_DIR)/.github" "$(SHARED_SUPPORT_DIR)/tools" "$(SHARED_SUPPORT_DIR)/README.md"
 	# 内置数据是 GPL-3.0：§4 许可证随分发，§5(a) 声明改动。与 build.bat 一致。
 	if [ -f "$(SHARED_SUPPORT_DIR)/LICENSE" ]; then mv "$(SHARED_SUPPORT_DIR)/LICENSE" "$(SHARED_SUPPORT_DIR)/LICENSE.rime-data.txt"; fi

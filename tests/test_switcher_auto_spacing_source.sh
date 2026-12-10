@@ -108,13 +108,12 @@ assert_not_grep "add_frost_folder" "$add_data_files"
 assert_grep "^stage-shared-data:" "$makefile"
 assert_grep "stage-shared-data XCODE_CONFIGURATION=Release" "$makefile"
 assert_grep "SHARED_SUPPORT_DIR" "$makefile"
-assert_grep "ditto \"data/rime-frost\" " "$makefile"
+assert_contains '"$(QIWO_FROST_ROOT)/tools/stage_distribution.py" "$(QIWO_FROST_ROOT)" "$(SHARED_SUPPORT_DIR)"' "$makefile"
 for staged in default.yaml rime_frost.schema.yaml lua/corrector.lua LICENSE.rime-data.txt; do
   assert_contains '$(SHARED_SUPPORT_DIR)/'"${staged}" "$makefile"
 done
 
-# qiwo-rime-data 里有 tools/（校验脚本）和 .github/，ditto 是整目录拷贝，
-# 不剔除就会把开发工具打进 bundle
+# 共享构建工具剔除开发目录，Makefile 继续防御性检查清理 tools/。
 assert_contains '$(SHARED_SUPPORT_DIR)/tools' "$makefile"
 
 # 运行时那份拷贝必须彻底消失，而不是留着不调用
