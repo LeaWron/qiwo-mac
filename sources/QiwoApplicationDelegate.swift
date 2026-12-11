@@ -141,138 +141,6 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     return dictionarySucceeded
   }
 
-  func qiwoWebDavSync() { runSafeTask(action: "sync") }
-  func qiwoWebDavSync(settings: QiwoWebDavSettings, password: String, completion: @escaping WebDavSyncCompletion) {
-    runSafeTask(action: "sync", settings: settings, password: password, completion: completion)
-  }
-  private func runSafeTask(action: String, settings provided: QiwoWebDavSettings? = nil,
-                           password providedPassword: String? = nil, requestId: String? = nil,
-                           completion: WebDavSyncCompletion? = nil) {
-    DispatchQueue.global(qos: .userInitiated).async { [self] in
-      guard nativeTaskGate.try() else {
-        completion?(false, "另一项同步、部署或清理任务正在进行")
-        if let requestId { safeReply(requestId, ok: false, message: "任务冲突，请稍后重试") }
-        return
-      }
-      defer { nativeTaskGate.unlock() }
-      let settings = provided ?? QiwoWebDavSettings.load()
-      let phase = action == "deploy" ? "waiting-deploy" : action == "merge" ? "waiting-merge" : "waiting-export"
-      let begun = QiwoWebDavSync.control(["native-task", "--owner-pid", String(ProcessInfo.processInfo.processIdentifier), "--phase", phase])
-      guard begun.ok, begun.output.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
-        completion?(false, "无法创建原生同步任务")
-        if let requestId { safeReply(requestId, ok: false, message: "无法创建原生任务") }
-        return
-      }
-      let id = begun.output
-      if let requestId { safeReply(requestId, ok: true, message: id, accepted: true) }
-      var ok = true
-      var fileOK = true
-      if action == "deploy" {
-        let token = QiwoWebDavSync.control(["apply-state", "--kind", "deploy"])
-        ok = token.ok && waitAndReserveDictionary(id, phase: "waiting-deploy")
-        if ok {
-          _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", "deploying"])
-          onMain { shutdownRime() }
-          rimeAPI.initialize(nil)
-          // finalize unloads deployment modules; deploy() does not reload them.
-          rimeAPI.deployer_initialize(nil)
-          let deployed = rimeAPI.deploy()
-          let configured = rimeAPI.deploy_config_file("squirrel.yaml", "config_version")
-          rimeAPI.join_maintenance_thread()
-          onMain { loadSettings() }
-          setDictionaryBusy(false)
-          ok = deployed && configured
-        }
-        if token.ok {
-          let outcome = ok ? "succeeded" : QiwoWebDavSync.cancelled(id) ? "cancelled" : "failed"
-          ok = QiwoWebDavSync.control(["apply-state", "--complete", token.output, "--outcome", outcome]).ok && ok
-        }
-      } else {
-        if action != "merge" {
-          ok = runDictionary(id, exportOnly: true)
-          if ok && action == "sync" && !QiwoWebDavSync.cancelled(id) {
-            _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", "network"])
-            let result = QiwoWebDavSync(settings: settings, password: providedPassword ?? QiwoKeychain.loadPassword())
-              .run(mode: .sync, nativeTaskId: id)
-            fileOK = result.success
-            let notice = QiwoWebDavSync.control(["sync-state", "--notify-deploy"])
-            if notice.ok { Self.showMessage(msgText: "配置或词典已更新，请在齐我助手中查看变更并手动部署。") }
-          }
-        }
-        if ok && !QiwoWebDavSync.cancelled(id) {
-          let pending = QiwoWebDavSync.control(["sync-state", "--pending", "merge"])
-          if pending.ok || action == "local" {
-            let token = QiwoWebDavSync.control(["apply-state", "--kind", "merge"])
-            ok = token.ok && runDictionary(id, exportOnly: false)
-            if token.ok {
-              let outcome = ok ? "succeeded" : QiwoWebDavSync.cancelled(id) ? "cancelled" : "failed"
-              ok = QiwoWebDavSync.control(["apply-state", "--complete", token.output, "--outcome", outcome]).ok && ok
-            }
-          } else if pending.code != 10 { ok = false }
-        }
-        ok = ok && fileOK
-      }
-      let cancelled = QiwoWebDavSync.cancelled(id)
-      _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", cancelled ? "cancelled" : ok ? "succeeded" : "failed"])
-      let message = cancelled ? "任务已取消，已应用内容及待处理记录已保留" : ok ? "任务已完成，请查看词库合并及待部署状态" : "任务未全部完成，请查看文件同步与词库合并状态"
-      completion?(ok && !cancelled, message)
-      if let requestId { safeReply(requestId, ok: ok && !cancelled, message: message) }
-    }
-  }
-
-  func startAutoSync() {
-    autoSyncTimer?.invalidate()
-    autoSyncTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.performAutoSync() }
-  }
-  func stopAutoSync() { autoSyncTimer?.invalidate(); autoSyncTimer = nil }
-  private func performAutoSync() {
-    let settings = QiwoWebDavSettings.load()
-    let interval = settings.autoSync ? settings.syncIntervalMinutes : 0
-    let now = ProcessInfo.processInfo.systemUptime
-    if interval != autoSyncInterval { autoSyncInterval = interval; autoSyncDeadline = now + Double(interval) * 60 }
-    guard interval > 0, !autoSyncRunning, now >= autoSyncDeadline else { return }
-    autoSyncRunning = true
-    runSafeTask(action: "sync", settings: settings) { [weak self] _, message in
-      DispatchQueue.main.async {
-        guard let self else { return }
-        self.autoSyncRunning = false
-        let delay = message == "另一项同步、部署或清理任务正在进行" ? 5 : Double(self.autoSyncInterval) * 60
-        self.autoSyncDeadline = ProcessInfo.processInfo.systemUptime + delay
-      }
-    }
-  }
-
-  private func cleanupRequested(_ notification: Notification) {
-    guard let id = notification.userInfo?["requestId"] as? String,
-          id.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { return }
-    let reply = QiwoApp.userDir.appendingPathComponent(".qiwo-sync/managed-requests/\(id).result.json")
-    func failure(_ message: String) {
-      let object: [String: Any] = ["ok": false, "message": message]
-      if let data = try? JSONSerialization.data(withJSONObject: object) {
-        try? data.write(to: reply, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: reply.path)
-      }
-    }
-    DispatchQueue.global(qos: .userInitiated).async { [self] in
-      guard nativeTaskGate.try() else { failure("另一项同步、部署或清理任务正在进行"); return }
-      defer { nativeTaskGate.unlock() }
-      guard onMain({ canAccessRime() }) else { failure("输入法正在维护，请稍后重试"); return }
-      let sync = QiwoWebDavSync(settings: QiwoWebDavSettings.load(), password: QiwoKeychain.loadPassword())
-      let result = sync.run(mode: .cleanupResiduals, requestId: id)
-      if !result.success && !FileManager.default.fileExists(atPath: reply.path) {
-        failure("清理未完成，请重新扫描并核对备份")
-      }
-    }
-  }
-
-  /// 打开齐我助手。
-  ///
-  /// 助手随输入法一起分发，嵌在 Qiwo.app/Contents/Helpers/ 里——用户只看到
-  /// 一个应用，不需要另外装。设置、方案管理与更新检查都归它，与 Windows 一致
-  /// （那边托盘里的「WebDAV 同步设置」已经退役，安装包内置 qiwo-companion.exe）。
-  ///
-  /// 走 NSWorkspace 而不是 Process：助手是个 .app，需要正常的启动语义
-  /// （已在运行时前置到最前，而不是再拉起一个实例）。
   func openCompanion() {
     let helpers = Bundle.main.bundleURL
       .appendingPathComponent("Contents/Helpers", isDirectory: true)
@@ -553,7 +421,6 @@ private extension QiwoApplicationDelegate {
     runSafeTask(action: action, requestId: id)
   }
 
-
   func showStatusMessage(msgTextLong: String?, msgTextShort: String?) {
     if !(msgTextLong ?? "").isEmpty || !(msgTextShort ?? "").isEmpty {
       panel?.updateStatus(long: msgTextLong ?? "", short: msgTextShort ?? "")
@@ -620,4 +487,139 @@ extension NSApplication {
   var qiwoAppDelegate: QiwoApplicationDelegate {
     self.delegate as! QiwoApplicationDelegate
   }
+}
+
+extension QiwoApplicationDelegate {
+  func qiwoWebDavSync() { runSafeTask(action: "sync") }
+  func qiwoWebDavSync(settings: QiwoWebDavSettings, password: String, completion: @escaping WebDavSyncCompletion) {
+    runSafeTask(action: "sync", settings: settings, password: password, completion: completion)
+  }
+  private func runSafeTask(action: String, settings provided: QiwoWebDavSettings? = nil,
+                           password providedPassword: String? = nil, requestId: String? = nil,
+                           completion: WebDavSyncCompletion? = nil) {
+    DispatchQueue.global(qos: .userInitiated).async { [self] in
+      guard nativeTaskGate.try() else {
+        completion?(false, "另一项同步、部署或清理任务正在进行")
+        if let requestId { safeReply(requestId, ok: false, message: "任务冲突，请稍后重试") }
+        return
+      }
+      defer { nativeTaskGate.unlock() }
+      let settings = provided ?? QiwoWebDavSettings.load()
+      let phase = action == "deploy" ? "waiting-deploy" : action == "merge" ? "waiting-merge" : "waiting-export"
+      let begun = QiwoWebDavSync.control(["native-task", "--owner-pid", String(ProcessInfo.processInfo.processIdentifier), "--phase", phase])
+      guard begun.ok, begun.output.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+        completion?(false, "无法创建原生同步任务")
+        if let requestId { safeReply(requestId, ok: false, message: "无法创建原生任务") }
+        return
+      }
+      let id = begun.output
+      if let requestId { safeReply(requestId, ok: true, message: id, accepted: true) }
+      var ok = true
+      var fileOK = true
+      if action == "deploy" {
+        let token = QiwoWebDavSync.control(["apply-state", "--kind", "deploy"])
+        ok = token.ok && waitAndReserveDictionary(id, phase: "waiting-deploy")
+        if ok {
+          _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", "deploying"])
+          onMain { shutdownRime() }
+          rimeAPI.initialize(nil)
+          // finalize unloads deployment modules; deploy() does not reload them.
+          rimeAPI.deployer_initialize(nil)
+          let deployed = rimeAPI.deploy()
+          let configured = rimeAPI.deploy_config_file("squirrel.yaml", "config_version")
+          rimeAPI.join_maintenance_thread()
+          onMain { loadSettings() }
+          setDictionaryBusy(false)
+          ok = deployed && configured
+        }
+        if token.ok {
+          let outcome = ok ? "succeeded" : QiwoWebDavSync.cancelled(id) ? "cancelled" : "failed"
+          ok = QiwoWebDavSync.control(["apply-state", "--complete", token.output, "--outcome", outcome]).ok && ok
+        }
+      } else {
+        if action != "merge" {
+          ok = runDictionary(id, exportOnly: true)
+          if ok && action == "sync" && !QiwoWebDavSync.cancelled(id) {
+            _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", "network"])
+            let result = QiwoWebDavSync(settings: settings, password: providedPassword ?? QiwoKeychain.loadPassword())
+              .run(mode: .sync, nativeTaskId: id)
+            fileOK = result.success
+            let notice = QiwoWebDavSync.control(["sync-state", "--notify-deploy"])
+            if notice.ok { Self.showMessage(msgText: "配置或词典已更新，请在齐我助手中查看变更并手动部署。") }
+          }
+        }
+        if ok && !QiwoWebDavSync.cancelled(id) {
+          let pending = QiwoWebDavSync.control(["sync-state", "--pending", "merge"])
+          if pending.ok || action == "local" {
+            let token = QiwoWebDavSync.control(["apply-state", "--kind", "merge"])
+            ok = token.ok && runDictionary(id, exportOnly: false)
+            if token.ok {
+              let outcome = ok ? "succeeded" : QiwoWebDavSync.cancelled(id) ? "cancelled" : "failed"
+              ok = QiwoWebDavSync.control(["apply-state", "--complete", token.output, "--outcome", outcome]).ok && ok
+            }
+          } else if pending.code != 10 { ok = false }
+        }
+        ok = ok && fileOK
+      }
+      let cancelled = QiwoWebDavSync.cancelled(id)
+      _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", cancelled ? "cancelled" : ok ? "succeeded" : "failed"])
+      let message = cancelled ? "任务已取消，已应用内容及待处理记录已保留" : ok ? "任务已完成，请查看词库合并及待部署状态" : "任务未全部完成，请查看文件同步与词库合并状态"
+      completion?(ok && !cancelled, message)
+      if let requestId { safeReply(requestId, ok: ok && !cancelled, message: message) }
+    }
+  }
+
+  func startAutoSync() {
+    autoSyncTimer?.invalidate()
+    autoSyncTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.performAutoSync() }
+  }
+  func stopAutoSync() { autoSyncTimer?.invalidate(); autoSyncTimer = nil }
+  private func performAutoSync() {
+    let settings = QiwoWebDavSettings.load()
+    let interval = settings.autoSync ? settings.syncIntervalMinutes : 0
+    let now = ProcessInfo.processInfo.systemUptime
+    if interval != autoSyncInterval { autoSyncInterval = interval; autoSyncDeadline = now + Double(interval) * 60 }
+    guard interval > 0, !autoSyncRunning, now >= autoSyncDeadline else { return }
+    autoSyncRunning = true
+    runSafeTask(action: "sync", settings: settings) { [weak self] _, message in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.autoSyncRunning = false
+        let delay = message == "另一项同步、部署或清理任务正在进行" ? 5 : Double(self.autoSyncInterval) * 60
+        self.autoSyncDeadline = ProcessInfo.processInfo.systemUptime + delay
+      }
+    }
+  }
+
+  private func cleanupRequested(_ notification: Notification) {
+    guard let id = notification.userInfo?["requestId"] as? String,
+          id.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { return }
+    let reply = QiwoApp.userDir.appendingPathComponent(".qiwo-sync/managed-requests/\(id).result.json")
+    func failure(_ message: String) {
+      let object: [String: Any] = ["ok": false, "message": message]
+      if let data = try? JSONSerialization.data(withJSONObject: object) {
+        try? data.write(to: reply, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: reply.path)
+      }
+    }
+    DispatchQueue.global(qos: .userInitiated).async { [self] in
+      guard nativeTaskGate.try() else { failure("另一项同步、部署或清理任务正在进行"); return }
+      defer { nativeTaskGate.unlock() }
+      guard onMain({ canAccessRime() }) else { failure("输入法正在维护，请稍后重试"); return }
+      let sync = QiwoWebDavSync(settings: QiwoWebDavSettings.load(), password: QiwoKeychain.loadPassword())
+      let result = sync.run(mode: .cleanupResiduals, requestId: id)
+      if !result.success && !FileManager.default.fileExists(atPath: reply.path) {
+        failure("清理未完成，请重新扫描并核对备份")
+      }
+    }
+  }
+
+  /// 打开齐我助手。
+  ///
+  /// 助手随输入法一起分发，嵌在 Qiwo.app/Contents/Helpers/ 里——用户只看到
+  /// 一个应用，不需要另外装。设置、方案管理与更新检查都归它，与 Windows 一致
+  /// （那边托盘里的「WebDAV 同步设置」已经退役，安装包内置 qiwo-companion.exe）。
+  ///
+  /// 走 NSWorkspace 而不是 Process：助手是个 .app，需要正常的启动语义
+  /// （已在运行时前置到最前，而不是再拉起一个实例）。
 }
