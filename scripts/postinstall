@@ -9,14 +9,18 @@ rime_shared_data_path="${qiwo_app_root}/Contents/SharedSupport"
 
 /usr/bin/sudo -u "${login_user}" /usr/bin/killall Qiwo > /dev/null || true
 
-if [ -z "${RIME_NO_PREBUILD}" ]; then
-    pushd "${rime_shared_data_path}" > /dev/null
-    "${qiwo_executable}" --build
-    popd > /dev/null
+signature=$(/usr/bin/codesign -dv "${qiwo_app_root}" 2>&1 || true)
+if [[ "$signature" == *"Signature=adhoc"* || "$signature" == *"not signed at all"* ]]; then
+    if [ -z "${RIME_NO_PREBUILD}" ]; then
+        pushd "${rime_shared_data_path}" > /dev/null
+        "${qiwo_executable}" --build
+        popd > /dev/null
+    fi
+    if [ -z "${RIME_NO_PREBUILD}" ] || [[ "$signature" == *"not signed at all"* ]]; then
+        # Prebuilding changes SharedSupport/build; seal it before registration.
+        /usr/bin/codesign --force --deep --sign - --preserve-metadata=identifier,entitlements,flags,runtime "${qiwo_app_root}"
+    fi
 fi
-
-# Prebuilding changes SharedSupport/build; seal it before registering the app.
-/usr/bin/codesign --force --deep --sign - --preserve-metadata=identifier,entitlements,flags,runtime "${qiwo_app_root}"
 /usr/bin/codesign --verify --deep --strict "${qiwo_app_root}"
 /usr/bin/sudo -u "${login_user}" "${qiwo_executable}" --register-input-source
 /usr/bin/sudo -u "${login_user}" "${qiwo_executable}" --enable-input-source

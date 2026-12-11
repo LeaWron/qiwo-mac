@@ -47,15 +47,21 @@ struct QiwoApp {
           let accepted = folder.appendingPathComponent("\(id).accepted.json")
           let reply = folder.appendingPathComponent("\(id).result.json")
           let acceptanceDeadline = Date().addingTimeInterval(10)
-          while true {
+          let deadline = ProcessInfo.processInfo.systemUptime + 30 * 60
+          while ProcessInfo.processInfo.systemUptime < deadline {
             if let data = try? Data(contentsOf: reply), data.count < 65536,
                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let ok = object["ok"] as? Bool { exit(ok ? 0 : 1) }
+               let ok = object["ok"] as? Bool {
+              try? FileManager.default.removeItem(at: accepted)
+              try? FileManager.default.removeItem(at: reply)
+              exit(ok ? 0 : 1)
+            }
             if !FileManager.default.fileExists(atPath: accepted.path) && Date() > acceptanceDeadline { exit(1) }
             if !NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier!)
                 .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) { exit(1) }
             Thread.sleep(forTimeInterval: 0.1)
           }
+          exit(1)
         case "--cleanup-capability":
           guard QiwoWebDavSync.cleanupSupported() else { exit(1) }
           print("qiwo-cleanup-v2")
@@ -82,7 +88,9 @@ struct QiwoApp {
           runningQiwos.forEach { $0.terminate() }
           return true
         case "--check-updates":
-          DistributedNotificationCenter.default().postNotificationName(.init("QiwoCheckUpdatesNotification"), object: nil)
+          let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier!)
+          guard others.contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) else { exit(1) }
+          DistributedNotificationCenter.default().postNotificationName(.init("QiwoCheckUpdatesNotification"), object: nil, userInfo: nil, deliverImmediately: true)
           return true
         case "--reload":
           DistributedNotificationCenter.default().postNotificationName(.init("QiwoReloadNotification"), object: nil)
@@ -134,18 +142,21 @@ struct QiwoApp {
           DistributedNotificationCenter.default().postNotificationName(.init("QiwoWebDavSyncNotification"), object: nil)
           return true
         case "--webdav-sync-settings":
-          let app = NSApplication.shared
-          let delegate = QiwoApplicationDelegate()
-          app.delegate = delegate
-          app.setActivationPolicy(.regular)
-          if let sharedSupportPath = Bundle.main.sharedSupportPath {
-            FileManager.default.changeCurrentDirectoryPath(sharedSupportPath)
+          if residentIsRunning {
+            DistributedNotificationCenter.default().postNotificationName(.init("QiwoSettingsNotification"),
+              object: nil, userInfo: nil, deliverImmediately: true)
+          } else {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.regular)
+            let controller = QiwoSyncSettingsController()
+            guard let window = controller.window else { exit(1) }
+            let token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+              object: window, queue: .main) { _ in app.stopModal() }
+            controller.showWindow(nil)
+            app.activate(ignoringOtherApps: true)
+            withExtendedLifetime(controller) { _ = app.runModal(for: window) }
+            NotificationCenter.default.removeObserver(token)
           }
-          delegate.setupRime()
-          delegate.startRime(fullCheck: false)
-          delegate.loadSettings()
-          delegate.openWebDavSettings()
-          RunLoop.current.run()
           return true
         case "--help":
           print(helpDoc)
@@ -197,6 +208,12 @@ struct QiwoApp {
       rimeAPI.finalize()
     }
     return
+  }
+
+  static var residentIsRunning: Bool {
+    NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier!).contains {
+      $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && $0.activationPolicy == .accessory
+    }
   }
 
   static let helpDoc = """

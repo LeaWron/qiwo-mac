@@ -56,8 +56,16 @@ def build_manifest(version, source, release):
     return validate_manifest(result, {'version': version, 'sourceCommit': source})
 
 
-def read_url(url, limit):
+def github_request(url):
     request = urllib.request.Request(url, headers={'User-Agent': 'Qiwo-shared-assistant'})
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        request.add_unredirected_header("Authorization", "Bearer " + token)
+    return request
+
+
+def read_url(url, limit):
+    request = github_request(url)
     with urllib.request.urlopen(request, timeout=60) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -87,8 +95,7 @@ def download(lock, platform, directory):
     expected = manifest['assets'][name]
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / name
-    request = urllib.request.Request(f'https://github.com/{REPOSITORY}/releases/download/companion-v{lock["version"]}/{name}',
-                                    headers={'User-Agent': 'Qiwo-shared-assistant'})
+    request = github_request(f'https://github.com/{REPOSITORY}/releases/download/companion-v{lock["version"]}/{name}')
     pending = None
     try:
         with urllib.request.urlopen(request, timeout=60) as response, tempfile.NamedTemporaryFile(dir=directory, delete=False) as handle:

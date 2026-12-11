@@ -23,8 +23,7 @@ final class QiwoSyncSettingsController: NSWindowController {
   // MARK: - Init
 
   init() {
-    settings = QiwoWebDavSettings.load()
-    currentPassword = QiwoKeychain.loadPassword()
+    settings = QiwoWebDavSettings()
 
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 480, height: 400),
@@ -36,7 +35,16 @@ final class QiwoSyncSettingsController: NSWindowController {
     window.center()
     super.init(window: window)
     buildUI()
-    loadFields()
+  }
+
+  override func showWindow(_ sender: Any?) {
+    if window?.isVisible != true {
+      settings = QiwoWebDavSettings.load()
+      currentPassword = QiwoKeychain.loadPassword()
+      loadFields()
+      syncButton.isEnabled = NSApp.delegate is QiwoApplicationDelegate
+    }
+    super.showWindow(sender)
   }
 
   required init?(coder: NSCoder) {
@@ -180,7 +188,7 @@ final class QiwoSyncSettingsController: NSWindowController {
     settings.deviceId = deviceIdField.stringValue.trimmingCharacters(in: .whitespaces)
     currentPassword = passwordField.stringValue
     settings.autoSync = autoSyncCheckbox.state == .on
-    settings.syncIntervalMinutes = Int(intervalField.stringValue) ?? 60
+    settings.syncIntervalMinutes = max(1, Int(intervalField.stringValue) ?? 60)
   }
 
   // MARK: - Actions
@@ -239,7 +247,7 @@ final class QiwoSyncSettingsController: NSWindowController {
     if settings.save() {
       QiwoKeychain.savePassword(currentPassword)
       // 重启自动同步以应用新设置
-      NSApp.qiwoAppDelegate.startAutoSync()
+      (NSApp.delegate as? QiwoApplicationDelegate)?.startAutoSync()
       window?.close()
     } else {
       showStatus(NSLocalizedString("Failed to save settings.", comment: ""), isError: true)
@@ -251,11 +259,12 @@ final class QiwoSyncSettingsController: NSWindowController {
   }
 
   @objc private func syncNow() {
+    guard let delegate = NSApp.delegate as? QiwoApplicationDelegate else { return }
     readFields()
     showStatus(NSLocalizedString("Syncing...", comment: ""), isError: false)
     syncButton.isEnabled = false
 
-    NSApp.qiwoAppDelegate.qiwoWebDavSync(settings: settings, password: currentPassword) { [weak self] success, message in
+    delegate.qiwoWebDavSync(settings: settings, password: currentPassword) { [weak self] success, message in
       DispatchQueue.main.async {
         self?.syncButton.isEnabled = true
         if success {

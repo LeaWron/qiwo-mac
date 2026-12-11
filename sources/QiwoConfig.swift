@@ -71,7 +71,15 @@ final class QiwoConfig {
   /// WebDAV sync set. A machine with no saved choice must therefore start with
   /// it off, matching the schema switch's own initial state.
   func autoCommitSpacingEnabled() -> Bool {
-    return getUserBool("var/option/auto_commit_spacing") ?? getBool("input/auto_commit_spacing") ?? false
+    let key = "var/option/auto_commit_spacing"
+    if let value = cache[key] as? Bool { return value }
+    let value = getUserBool(key) ?? getBool("input/auto_commit_spacing") ?? false
+    cache[key] = value
+    return value
+  }
+
+  func invalidateAutoCommitSpacing() {
+    cache.removeValue(forKey: "var/option/auto_commit_spacing")
   }
 
   func getDouble(_ option: String) -> CGFloat? {

@@ -10,6 +10,7 @@ enum QiwoInputFormatter {
                                beforeCursor: String? = nil,
                                afterCursor: String? = nil,
                                enabled: Bool = true) -> String {
+    guard enabled else { return commitText }
     var options = QiwoInputFormatOptions()
     options.auto_spacing_enabled = enabled
 

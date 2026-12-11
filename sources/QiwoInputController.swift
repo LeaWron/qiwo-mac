@@ -53,10 +53,9 @@ final class QiwoInputController: IMKInputController {
   // swiftlint:disable:next cyclomatic_complexity
   override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
     guard let event = event else { return false }
-    Self.controllers.add(self)
     let delegate = NSApp.qiwoAppDelegate
+    guard delegate.canAccessRime() else { return false }
     delegate.noteInputActivity()
-    if delegate.dictionaryTaskActive || rimeAPI.is_maintenance_mode() { return false }
     let modifiers = event.modifierFlags.intersection(Self.relevantModifiers)
     let changes = lastModifiers.symmetricDifference(modifiers)
 
@@ -169,8 +168,8 @@ final class QiwoInputController: IMKInputController {
   }
 
   func selectCandidate(_ index: Int) -> Bool {
+    guard NSApp.qiwoAppDelegate.canAccessRime() else { return false }
     NSApp.qiwoAppDelegate.noteInputActivity()
-    if NSApp.qiwoAppDelegate.dictionaryTaskActive { return false }
     let success = rimeAPI.select_candidate_on_current_page(session, index)
     if success {
       rimeUpdate()
@@ -180,6 +179,7 @@ final class QiwoInputController: IMKInputController {
 
   // swiftlint:disable:next identifier_name
   func page(up: Bool) -> Bool {
+    guard NSApp.qiwoAppDelegate.canAccessRime() else { return false }
     var handled = false
     handled = rimeAPI.change_page(session, up)
     if handled {
@@ -189,6 +189,7 @@ final class QiwoInputController: IMKInputController {
   }
 
   func moveCaret(forward: Bool) -> Bool {
+    guard NSApp.qiwoAppDelegate.canAccessRime() else { return false }
     let currentCaretPos = rimeAPI.get_caret_pos(session)
     guard let input = rimeAPI.get_input(session) else { return false }
     if forward {
@@ -216,6 +217,7 @@ final class QiwoInputController: IMKInputController {
     lastModifiers = NSEvent.modifierFlags.intersection(Self.relevantModifiers)
     self.client ?= sender as? IMKTextInput
     // print("[DEBUG] activateServer:")
+    guard NSApp.qiwoAppDelegate.canAccessRime() else { return }
     var keyboardLayout = NSApp.qiwoAppDelegate.config?.getString("keyboard_layout") ?? ""
     if keyboardLayout == "last" || keyboardLayout == "" {
       keyboardLayout = ""
@@ -234,6 +236,8 @@ final class QiwoInputController: IMKInputController {
     self.client = client as? IMKTextInput
     // print("[DEBUG] initWithServer: \(server ?? .init()) delegate: \(delegate ?? "nil") client:\(client ?? "nil")")
     super.init(server: server, delegate: delegate, client: client)
+    precondition(Thread.isMainThread)
+    Self.controllers.add(self)
     createSession()
   }
 
@@ -261,12 +265,13 @@ final class QiwoInputController: IMKInputController {
    to clean up if that is necessary.
    */
   override func commitComposition(_ sender: Any!) {
+    guard NSApp.qiwoAppDelegate.canAccessRime() else { return }
     self.client ?= sender as? IMKTextInput
     // print("[DEBUG] commitComposition: \(sender ?? "nil")")
     //  commit raw input
     if session != 0 {
       if let input = rimeAPI.get_input(session) {
-        commit(string: String(cString: input))
+        commit(string: String(cString: input), bypassSpacing: true)
         rimeAPI.clear_composition(session)
       }
     }
@@ -351,6 +356,7 @@ final class QiwoInputController: IMKInputController {
 private extension QiwoInputController {
 
   func onChordTimer(_: Timer) {
+    guard NSApp.qiwoAppDelegate.canAccessRime() else { clearChord(); return }
     // chord release triggered by timer
     var processedKeys = false
     if chordKeyCount > 0 && session != 0 {
@@ -402,6 +408,7 @@ private extension QiwoInputController {
   }
 
   func createSession() {
+    guard NSApp.qiwoAppDelegate.canAccessRime() else { return }
     let app = client?.bundleIdentifier() ?? {
       QiwoInputController.unknownAppCnt &+= 1
       return "UnknownApp\(QiwoInputController.unknownAppCnt)"
@@ -430,6 +437,7 @@ private extension QiwoInputController {
   }
 
   func destroySession() {
+    guard NSApp.qiwoAppDelegate.canAccessRime() else { return }
     // print("[DEBUG] destroySession:")
     if session != 0 {
       _ = rimeAPI.destroy_session(session)
@@ -613,11 +621,13 @@ private extension QiwoInputController {
     }
   }
 
-  func commit(string: String) {
+  func commit(string: String, bypassSpacing: Bool = false) {
     guard let client = client else { return }
     // print("[DEBUG] commitString: \(string)")
     let autoCommitSpacing: Bool
-    if session != 0 && rimeAPI.find_session(session) {
+    if bypassSpacing {
+      autoCommitSpacing = false
+    } else if session != 0 && rimeAPI.find_session(session) {
       autoCommitSpacing = rimeAPI.get_option(session, "auto_commit_spacing")
     } else {
       autoCommitSpacing = fallbackAutoCommitSpacingEnabled()
@@ -693,7 +703,13 @@ private extension QiwoInputController {
       return nil
     }
 
-    return attributedText.string
+    let text = (attributedText as CFAttributedString)
+    let raw = CFAttributedStringGetString(text)!
+    var start = 0
+    var end = CFStringGetLength(raw)
+    if end > 0, (0xDC00...0xDFFF).contains(CFStringGetCharacterAtIndex(raw, 0)) { start += 1 }
+    if end > start, (0xD800...0xDBFF).contains(CFStringGetCharacterAtIndex(raw, end - 1)) { end -= 1 }
+    return CFStringCreateWithSubstring(nil, raw, CFRange(location: start, length: end - start)) as String
   }
 
   private func commitDirectInputIfNeeded(event: NSEvent, text: String?) -> Bool {

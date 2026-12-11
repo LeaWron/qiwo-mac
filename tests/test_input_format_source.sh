@@ -68,7 +68,7 @@ assert_grep "^input:" "$config"
 assert_grep "^[[:space:]]+auto_commit_spacing:[[:space:]]*false([[:space:]]*(#.*)?)?$" "$config"
 assert_not_grep "^[[:space:]]+auto_commit_spacing:[[:space:]]*true([[:space:]]*(#.*)?)?$" "$config"
 
-commit_body="$(awk '/func commit\(string: String\)/{f=1} f{print} f&&/^  \}$/{exit}' "$controller")"
+commit_body="$(awk '/func commit\(string: String, bypassSpacing: Bool/{f=1} f{print} f&&/^  \}$/{exit}' "$controller")"
 [[ "$commit_body" == *"QiwoInputFormatter"* ]] || fail "commit(string:) does not call QiwoInputFormatter"
 [[ "$commit_body" == *"fallbackAutoCommitSpacingEnabled()"* ]] ||
   fail "commit(string:) does not fall back through fallbackAutoCommitSpacingEnabled()"

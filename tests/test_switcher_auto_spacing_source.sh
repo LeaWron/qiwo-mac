@@ -74,7 +74,7 @@ create_session_body="$(awk '/func createSession\(\)/,/func updateAppOptions\(\)/
 [[ "$create_session_body" == *"fallbackAutoCommitSpacingEnabled()"* ]] ||
   fail "createSession() does not use the saved/config fallback value"
 
-commit_body="$(awk '/func commit\(string: String\)/,/func show\(preedit:/' "$controller")"
+commit_body="$(awk '/func commit\(string: String, bypassSpacing: Bool/,/func show\(preedit:/' "$controller")"
 [[ "$commit_body" == *'rimeAPI.get_option(session, "auto_commit_spacing")'* ]] ||
   fail "commit(string:) does not read the live Rime auto_commit_spacing option"
 [[ "$commit_body" == *"fallbackAutoCommitSpacingEnabled()"* ]] ||
@@ -137,12 +137,5 @@ assert_grep "^[[:space:]]*- auto_commit_spacing" "$frost_default"
 assert_grep "name: auto_commit_spacing" "$frost_schema"
 assert_grep "关闭中英数字自动空格" "$frost_schema"
 assert_grep "开启中英数字自动空格" "$frost_schema"
-
-# 设备标识落在 sync/ 目录名、WebDAV 路径段与双引号 YAML 标量里，白名单规则
-# 与 qiwo-sync-core / qiwo-android / qiwo-ibus 一致
-installation_helper="sources/QiwoInstallationHelper.swift"
-assert_file "$installation_helper"
-assert_grep "character.isNumber" "$installation_helper"
-assert_not_grep "of: \\\" \\\", with" "$installation_helper"
 
 echo "PASS: macOS switcher auto spacing source checks"

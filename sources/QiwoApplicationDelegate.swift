@@ -18,7 +18,7 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
   var config: QiwoConfig?
   var panel: QiwoPanel?
   var enableNotifications = false
-  let updateController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+  lazy var updateController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: self)
   var supportsGentleScheduledUpdateReminders: Bool {
     true
   }
@@ -53,6 +53,8 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
+    UNUserNotificationCenter.current().delegate = self
+    _ = updateController
     panel = QiwoPanel(position: .zero)
     addObservers()
     startAutoSync()
@@ -62,6 +64,9 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     // swiftlint:disable:next notification_center_detachment
     NotificationCenter.default.removeObserver(self)
     DistributedNotificationCenter.default().removeObserver(self)
+    for (center, token) in observationTokens { center.removeObserver(token) }
+    observationTokens.removeAll()
+    stopAutoSync()
     panel?.hide()
   }
 
@@ -84,6 +89,10 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     dictionaryLock.lock(); defer { dictionaryLock.unlock() }
     return dictionaryBusy
   }
+  func canAccessRime() -> Bool {
+    Thread.isMainThread && !dictionaryTaskActive && !rimeAPI.is_maintenance_mode()
+  }
+
   func noteInputActivity() { lastInputActivity = ProcessInfo.processInfo.systemUptime }
   func dictionaryNotification(_ value: String?) -> Bool {
     dictionaryLock.lock(); defer { dictionaryLock.unlock() }
@@ -105,7 +114,7 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     _ = QiwoWebDavSync.control(["native-task", "--id", id, "--phase", phase])
     while !QiwoWebDavSync.cancelled(id) {
       let ready = onMain {
-        guard !dictionaryTaskActive, !rimeAPI.is_maintenance_mode(),
+        guard canAccessRime(),
               ProcessInfo.processInfo.systemUptime - lastInputActivity >= 5,
               QiwoInputController.inputIdle() else { return false }
         setDictionaryBusy(true)
@@ -247,7 +256,7 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     DispatchQueue.global(qos: .userInitiated).async { [self] in
       guard nativeTaskGate.try() else { failure("另一项同步、部署或清理任务正在进行"); return }
       defer { nativeTaskGate.unlock() }
-      guard !rimeAPI.is_maintenance_mode() else { failure("输入法正在维护，请稍后重试"); return }
+      guard onMain({ canAccessRime() }) else { failure("输入法正在维护，请稍后重试"); return }
       let sync = QiwoWebDavSync(settings: QiwoWebDavSettings.load(), password: QiwoKeychain.loadPassword())
       let result = sync.run(mode: .cleanupResiduals, requestId: id)
       if !result.success && !FileManager.default.fileExists(atPath: reply.path) {
@@ -447,24 +456,30 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
   // add an awakeFromNib item so that we can set the action method.  Note that
   // any menuItems without an action will be disabled when displayed in the Text
   // Input Menu.
+  private var observationTokens: [(NotificationCenter, NSObjectProtocol)] = []
+
   func addObservers() {
     DistributedNotificationCenter.default().addObserver(self, selector: #selector(safeSyncRequested(_:)), name: .init("QiwoSafeSyncNotification"), object: nil)
     let center = NSWorkspace.shared.notificationCenter
-    center.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: nil, using: workspaceWillPowerOff)
+    observationTokens.append((center, center.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main, using: workspaceWillPowerOff)))
 
     let notifCenter = DistributedNotificationCenter.default()
-    notifCenter.addObserver(forName: .init("QiwoCheckUpdatesNotification"), object: nil, queue: .main) { [weak self] _ in
+    observationTokens.append((notifCenter, notifCenter.addObserver(forName: .init("QiwoCheckUpdatesNotification"), object: nil, queue: .main) { [weak self] _ in
       self?.checkForUpdates()
-    }
-    notifCenter.addObserver(forName: .init("QiwoReloadNotification"), object: nil, queue: nil, using: rimeNeedsReload)
-    notifCenter.addObserver(forName: .init("QiwoSyncNotification"), object: nil, queue: nil, using: rimeNeedsSync)
-    notifCenter.addObserver(forName: .init("QiwoCleanupNotification"), object: nil, queue: .main, using: cleanupRequested)
-    notifCenter.addObserver(forName: .init("QiwoWebDavSyncNotification"), object: nil, queue: nil, using: webDavSyncRequested)
+    }))
+    observationTokens.append((notifCenter, notifCenter.addObserver(forName: .init("QiwoSettingsNotification"), object: nil, queue: .main) { [weak self] _ in
+      self?.openWebDavSettings()
+      NSApp.activate(ignoringOtherApps: true)
+    }))
+    observationTokens.append((notifCenter, notifCenter.addObserver(forName: .init("QiwoReloadNotification"), object: nil, queue: nil, using: rimeNeedsReload)))
+    observationTokens.append((notifCenter, notifCenter.addObserver(forName: .init("QiwoSyncNotification"), object: nil, queue: nil, using: rimeNeedsSync)))
+    observationTokens.append((notifCenter, notifCenter.addObserver(forName: .init("QiwoCleanupNotification"), object: nil, queue: .main, using: cleanupRequested)))
+    observationTokens.append((notifCenter, notifCenter.addObserver(forName: .init("QiwoWebDavSyncNotification"), object: nil, queue: nil, using: webDavSyncRequested)))
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     print("Qiwo is quitting.")
-    rimeAPI.cleanup_all_sessions()
+    if canAccessRime() { rimeAPI.cleanup_all_sessions() }
     return .terminateNow
   }
 
@@ -488,6 +503,10 @@ private func notificationHandler(contextObject: UnsafeMutableRawPointer?, sessio
       break
     }
     return
+  }
+  if Thread.isMainThread, messageType == "option", let value = messageValue,
+     value == "auto_commit_spacing" || value == "!auto_commit_spacing" {
+    delegate.config?.invalidateAutoCommitSpacing()
   }
   // off
   if !delegate.enableNotifications {
@@ -548,7 +567,12 @@ private extension QiwoApplicationDelegate {
 
   func workspaceWillPowerOff(_: Notification) {
     print("Finalizing before logging out.")
-    self.shutdownRime()
+    stopAutoSync()
+    guard nativeTaskGate.try() else { return }
+    defer { nativeTaskGate.unlock() }
+    guard canAccessRime() else { return }
+    setDictionaryBusy(true)
+    shutdownRime()
   }
 
   func rimeNeedsReload(_: Notification) {

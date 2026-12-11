@@ -16,29 +16,32 @@ struct QiwoWebDavSettings: Codable {
     if !trimmed.isEmpty {
       return trimmed
     }
-    return Host.current().localizedName ?? "mac"
+    return Self.defaultDeviceId
   }
+
+  private static let defaultDeviceId = ProcessInfo.processInfo.hostName
+  private static let lock = NSLock()
+  private static var cached: (date: Date, size: Int, settings: Self)?
 
   static func settingsFile() -> URL {
-    let rimeDir = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Library/Rime/.qiwo-sync")
-    return rimeDir.appendingPathComponent("webdav.plist")
+    QiwoApp.userDir.appendingPathComponent(".qiwo-sync/webdav.plist")
   }
 
-  static func load() -> QiwoWebDavSettings {
+  static func load() -> Self {
+    lock.lock()
+    defer { lock.unlock() }
     let file = settingsFile()
-    guard let data = try? Data(contentsOf: file),
-          let settings = try? PropertyListDecoder().decode(QiwoWebDavSettings.self, from: data)
-    else {
-      var defaults = QiwoWebDavSettings()
-      defaults.deviceId = Host.current().localizedName ?? "mac"
-      return defaults
+    guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+          let date = attrs[.modificationDate] as? Date, let size = attrs[.size] as? Int else {
+      cached = nil
+      return Self()
     }
-    if settings.remotePath.isEmpty {
-      var fixed = settings
-      fixed.remotePath = defaultRemotePath
-      return fixed
-    }
+    if let cached, date == cached.date, size == cached.size { return cached.settings }
+    guard let data = try? Data(contentsOf: file) else { return Self() }
+    var settings = (try? PropertyListDecoder().decode(Self.self, from: data)) ?? Self()
+    if settings.remotePath.isEmpty { settings.remotePath = defaultRemotePath }
+    settings.syncIntervalMinutes = max(1, settings.syncIntervalMinutes)
+    cached = (date, size, settings)
     return settings
   }
 
@@ -48,7 +51,7 @@ struct QiwoWebDavSettings: Codable {
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     guard let data = try? PropertyListEncoder().encode(self) else { return false }
     do {
-      try data.write(to: file)
+      try data.write(to: file, options: .atomic)
       return true
     } catch {
       return false
