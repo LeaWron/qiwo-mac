@@ -31,6 +31,7 @@ final class QiwoInputController: IMKInputController {
   private var preedit: String = ""
   private var selRange: NSRange = .empty
   private var caretPos: Int = 0
+  private static let relevantModifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command, .capsLock]
   private var lastModifiers: NSEvent.ModifierFlags = .init()
   private var session: RimeSessionId = 0
   private var schemaId: String = ""
@@ -56,7 +57,7 @@ final class QiwoInputController: IMKInputController {
     let delegate = NSApp.qiwoAppDelegate
     delegate.noteInputActivity()
     if delegate.dictionaryTaskActive || rimeAPI.is_maintenance_mode() { return false }
-    let modifiers = event.modifierFlags
+    let modifiers = event.modifierFlags.intersection(Self.relevantModifiers)
     let changes = lastModifiers.symmetricDifference(modifiers)
 
     // Return true to indicate the the key input was received and dealt with.
@@ -85,36 +86,37 @@ final class QiwoInputController: IMKInputController {
         break
       }
       // print("[DEBUG] FLAGSCHANGED client: \(sender ?? "nil"), modifiers: \(modifiers)")
-      var rimeModifiers: UInt32 = QiwoKeycode.osxModifiersToRime(modifiers: modifiers)
+      let rimeModifiers: UInt32 = QiwoKeycode.osxModifiersToRime(modifiers: modifiers)
       // For flags-changed event, keyCode is available since macOS 10.15 (#715)
       // Some remote desktop software (e.g. Parsec) sends flagsChanged events with
       // keyCode defaulting to 0 (kVK_ANSI_A) instead of the actual modifier keycode,
       // causing a ghost 'a' keypress. Validate and infer the correct keycode from
       // the changed modifier flags when necessary. (#825)
-      var keyCode = event.keyCode
-      if !QiwoKeycode.modifierKeycodes.contains(keyCode) {
-        guard let inferred = QiwoKeycode.inferModifierKeycode(from: changes) else {
-          lastModifiers = modifiers
-          rimeUpdate()
-          handled = true
-          break
+      func keycode(for flag: NSEvent.ModifierFlags) -> UInt32 {
+        let fallback = QiwoKeycode.inferModifierKeycode(from: flag)!
+        let physical: UInt16
+        switch Int(event.keyCode) {
+        case kVK_RightShift where flag == .shift,
+             kVK_RightControl where flag == .control,
+             kVK_RightOption where flag == .option,
+             kVK_RightCommand where flag == .command:
+          physical = event.keyCode
+        default:
+          physical = fallback
         }
-        keyCode = inferred
+        return QiwoKeycode.osxKeycodeToRime(keycode: physical, keychar: nil, shift: false, caps: false)
       }
-      let rimeKeycode: UInt32 = QiwoKeycode.osxKeycodeToRime(keycode: keyCode, keychar: nil, shift: false, caps: false)
 
       if changes.contains(.capsLock) {
-        // NOTE: rime assumes XK_Caps_Lock to be sent before modifier changes,
-        // while NSFlagsChanged event has the flag changed already.
-        // so it is necessary to revert kLockMask.
-        rimeModifiers ^= kLockMask.rawValue
-        _ = processKey(rimeKeycode, modifiers: rimeModifiers)
+        // Rime expects the lock state preceding the transition.
+        _ = processKey(keycode(for: .capsLock), modifiers: rimeModifiers ^ kLockMask.rawValue)
       }
 
       // Need to process release before modifier down. Because
       // sometimes release event is delayed to next modifier keydown.
       var buffer = [(keycode: UInt32, modifier: UInt32)]()
       for flag in [NSEvent.ModifierFlags.shift, .control, .option, .command] where changes.contains(flag) {
+        let rimeKeycode = keycode(for: flag)
         if modifiers.contains(flag) { // New modifier
           buffer.append((keycode: rimeKeycode, modifier: rimeModifiers))
         } else { // Release
@@ -129,6 +131,7 @@ final class QiwoInputController: IMKInputController {
       rimeUpdate()
 
     case .keyDown:
+      lastModifiers = modifiers
       // ignore Command+X hotkeys.
       if modifiers.contains(.command) {
         break
@@ -210,6 +213,7 @@ final class QiwoInputController: IMKInputController {
   }
 
   override func activateServer(_ sender: Any!) {
+    lastModifiers = NSEvent.modifierFlags.intersection(Self.relevantModifiers)
     self.client ?= sender as? IMKTextInput
     // print("[DEBUG] activateServer:")
     var keyboardLayout = NSApp.qiwoAppDelegate.config?.getString("keyboard_layout") ?? ""
@@ -234,6 +238,7 @@ final class QiwoInputController: IMKInputController {
   }
 
   override func deactivateServer(_ sender: Any!) {
+    lastModifiers = []
     // print("[DEBUG] deactivateServer: \(sender ?? "nil")")
     hidePalettes()
     commitComposition(sender)
