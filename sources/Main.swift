@@ -81,6 +81,9 @@ struct QiwoApp {
           let runningQiwos = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
           runningQiwos.forEach { $0.terminate() }
           return true
+        case "--check-updates":
+          DistributedNotificationCenter.default().postNotificationName(.init("QiwoCheckUpdatesNotification"), object: nil)
+          return true
         case "--reload":
           DistributedNotificationCenter.default().postNotificationName(.init("QiwoReloadNotification"), object: nil)
           return true
@@ -200,6 +203,7 @@ struct QiwoApp {
 Supported arguments:
 Perform actions:
   --quit                     quit all Qiwo process
+  --check-updates            open the Sparkle update window
   --reload                   deploy
   --sync                     sync user data
   --webdav-sync              sync user data via WebDAV

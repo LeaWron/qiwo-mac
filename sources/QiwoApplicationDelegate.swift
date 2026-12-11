@@ -46,7 +46,7 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
     if response.notification.request.identifier == Self.updateNotificationIdentifier && response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-      updateController.updater.checkForUpdates()
+      checkForUpdates()
     }
 
     completionHandler()
@@ -302,6 +302,11 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
   }
 
   func checkForUpdates() {
+    guard Thread.isMainThread else {
+      DispatchQueue.main.async { self.checkForUpdates() }
+      return
+    }
+    NSApp.activate(ignoringOtherApps: true)
     if updateController.updater.canCheckForUpdates {
       print("Checking for updates")
       updateController.updater.checkForUpdates()
@@ -448,6 +453,9 @@ final class QiwoApplicationDelegate: NSObject, NSApplicationDelegate, SPUStandar
     center.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: nil, using: workspaceWillPowerOff)
 
     let notifCenter = DistributedNotificationCenter.default()
+    notifCenter.addObserver(forName: .init("QiwoCheckUpdatesNotification"), object: nil, queue: .main) { [weak self] _ in
+      self?.checkForUpdates()
+    }
     notifCenter.addObserver(forName: .init("QiwoReloadNotification"), object: nil, queue: nil, using: rimeNeedsReload)
     notifCenter.addObserver(forName: .init("QiwoSyncNotification"), object: nil, queue: nil, using: rimeNeedsSync)
     notifCenter.addObserver(forName: .init("QiwoCleanupNotification"), object: nil, queue: .main, using: cleanupRequested)
