@@ -1,5 +1,10 @@
 # 齐我输入法 · macOS
 
+> **开源声明与上游说明**
+>
+> 本项目基于 [rime/squirrel](https://github.com/rime/squirrel) 二次开发，遵循上游的 [GNU GPL-3.0](LICENSE.txt)。
+> 在上游基础上，我们集成了齐我词库、WebDAV 跨端同步和伴侣端（齐我助手），并简化了 macOS 安装流程。
+
 Qiwo Input Method for macOS —— 基于 [RIME | 中州韵输入法引擎](https://rime.im)
 的输入法，派生自 [rime/squirrel](https://github.com/rime/squirrel)（鼠鬚管）。
 
